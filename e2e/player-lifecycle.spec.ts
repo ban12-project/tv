@@ -1,11 +1,17 @@
 import { expect, test } from "@playwright/test";
 import {
+  mapOriginalTimeToStrippedTime,
+  mapStrippedTimeToOriginalTime,
   parseAdSkipRangesFromPlaylistText,
   parseAdSkipRangesFromPlaylistTextWithSideChannel,
+  rewritePlaylistWithoutAds,
+  stripSkipRangesFromPlaylistText,
 } from "../lib/player/ad-tag-parser";
 import {
   buildTimelineSampleIndex,
   type FragmentTimelineSample,
+  getMediaBoundsFromFragment,
+  getPlaylistBoundsFromFragment,
   mapSkipRangesToMediaTime,
   upsertFragmentTimelineSample,
 } from "../lib/player/timeline-mapper";
@@ -248,6 +254,374 @@ test.describe("native HLS playback lifecycle", () => {
       await expect(page.locator("video")).toHaveAttribute("src", /\.m3u8$/);
     });
   }
+
+  test("pre-mutes before ad boundary, restores on seeked, and releases mute on AirPlay", async ({
+    page,
+  }) => {
+    // Settle the beforeEach skip at t=30 so the initial mute guard releases cleanly
+    await page.evaluate(() => {
+      document.querySelector("video")?.dispatchEvent(new Event("seeked"));
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.querySelector("video")?.muted ?? true),
+      )
+      .toBe(false);
+
+    // Move to the pre-mute window (start=20, pre-mute=0.28s -> 19.72..19.84s)
+    await page.evaluate(() => {
+      const video = document.querySelector("video");
+      if (!video) throw new Error("Missing player");
+      window.playerProbe.time = 19.8;
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.querySelector("video")?.muted ?? false),
+      )
+      .toBe(true);
+    expect(await page.evaluate(() => window.playerProbe.time)).toBe(19.8);
+
+    // Advance into pre-roll window (start - 0.16s -> 19.84s): jumps to 30 and keeps muted until seeked
+    await page.evaluate(() => {
+      const video = document.querySelector("video");
+      if (!video) throw new Error("Missing player");
+      window.playerProbe.time = 19.9;
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+    await expect
+      .poll(() => page.evaluate(() => window.playerProbe.time))
+      .toBe(30);
+    expect(
+      await page.evaluate(() => document.querySelector("video")?.muted),
+    ).toBe(true);
+
+    // Dispatch seeked outside ad range -> mute guard restores user's unmuted state
+    await page.evaluate(() => {
+      document.querySelector("video")?.dispatchEvent(new Event("seeked"));
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.querySelector("video")?.muted ?? true),
+      )
+      .toBe(false);
+
+    // Re-enter pre-mute window and switch to AirPlay -> mute must release immediately
+    await page.evaluate(() => {
+      const video = document.querySelector("video");
+      if (!video) throw new Error("Missing player");
+      window.playerProbe.time = 19.8;
+      video.dispatchEvent(new Event("timeupdate"));
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.querySelector("video")?.muted ?? false),
+      )
+      .toBe(true);
+
+    await page.evaluate(() => {
+      const video = document.querySelector("video");
+      if (!video) throw new Error("Missing player");
+      window.playerProbe.wireless = true;
+      video.dispatchEvent(
+        new Event("webkitcurrentplaybacktargetiswirelesschanged"),
+      );
+    });
+    await expect
+      .poll(() =>
+        page.evaluate(() => document.querySelector("video")?.muted ?? true),
+      )
+      .toBe(false);
+  });
+});
+
+test.describe("hls.js pLoader ad stripping", () => {
+  test.skip(
+    process.env.ACCESS_MODE !== "public",
+    "fixture playback requires public access",
+  );
+
+  test("strips VOD ad segments before hls.js fetches them so ad segments are never requested", async ({
+    page,
+  }) => {
+    const requestedSegments: string[] = [];
+    const mainSps = [
+      0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0,
+      0x44, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c,
+      0x60, 0xc6, 0x58,
+    ];
+    const tsBytes = Buffer.from(
+      buildSyntheticTsSegment({
+        spsBytes: mainSps,
+        ppsBytes: [0x68, 0xeb, 0xe3, 0x11],
+      }),
+    );
+
+    await page.addInitScript(() => {
+      localStorage.setItem("auto-skip", "true");
+    });
+
+    await page.route("**/media/*.m3u8", (route) =>
+      route.fulfill({
+        contentType: "application/vnd.apple.mpegurl",
+        headers: { "access-control-allow-origin": "*" },
+        body: [
+          "#EXTM3U",
+          "#EXT-X-VERSION:3",
+          "#EXT-X-TARGETDURATION:10",
+          "#EXT-X-MEDIA-SEQUENCE:0",
+          "#EXT-X-CUE-OUT:10",
+          "#EXTINF:10,",
+          "preroll-ad.ts",
+          "#EXT-X-CUE-IN",
+          "#EXT-X-DISCONTINUITY",
+          "#EXTINF:10,",
+          "first.ts",
+          "#EXT-X-DISCONTINUITY",
+          "#EXT-X-CUE-OUT:10",
+          "#EXTINF:10,",
+          "midroll-ad.ts",
+          "#EXT-X-CUE-IN",
+          "#EXT-X-DISCONTINUITY",
+          "#EXTINF:10,",
+          "last.ts",
+          "#EXT-X-ENDLIST",
+        ].join("\n"),
+      }),
+    );
+
+    await page.route("**/media/*.ts", (route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      const fileName = pathname.split("/").pop() ?? pathname;
+      requestedSegments.push(fileName);
+      return route.fulfill({
+        contentType: "video/mp2t",
+        headers: { "access-control-allow-origin": "*" },
+        body: tsBytes,
+      });
+    });
+
+    const consoleMessages: string[] = [];
+    page.on("console", (msg) => {
+      consoleMessages.push(`[${msg.type()}] ${msg.text()}`);
+    });
+    page.on("pageerror", (err) => {
+      consoleMessages.push(`[pageerror] ${err.message}`);
+    });
+
+    await page.goto("/en/watch/fixture/1001/1");
+    await expect(page.locator("#auto-skip")).toBeChecked();
+
+    await expect
+      .poll(() => requestedSegments.includes("first.ts"), { timeout: 10_000 })
+      .toBe(true);
+    await expect
+      .poll(() => requestedSegments.includes("last.ts"), { timeout: 10_000 })
+      .toBe(true);
+
+    expect(
+      requestedSegments,
+      `Console:\n${consoleMessages.join("\n")}`,
+    ).not.toContain("preroll-ad.ts");
+    expect(
+      requestedSegments,
+      `Console:\n${consoleMessages.join("\n")}`,
+    ).not.toContain("midroll-ad.ts");
+  });
+
+  test("normalizes restored and persisted watch progress between original and stripped timelines", async ({
+    page,
+  }) => {
+    const requestedSegments: string[] = [];
+    const mainSps = [
+      0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0,
+      0x44, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c,
+      0x60, 0xc6, 0x58,
+    ];
+    const tsBytes = Buffer.from(
+      buildSyntheticTsSegment({
+        spsBytes: mainSps,
+        ppsBytes: [0x68, 0xeb, 0xe3, 0x11],
+      }),
+    );
+
+    await page.addInitScript(() => {
+      localStorage.setItem("auto-skip", "true");
+      const progressState = {
+        beaconPayloads: [] as Array<{
+          url: string;
+          body: Record<string, unknown>;
+        }>,
+        time: 0,
+      };
+      (
+        window as unknown as {
+          __progressSyncProbe: typeof progressState;
+        }
+      ).__progressSyncProbe = progressState;
+
+      Object.defineProperties(HTMLMediaElement.prototype, {
+        currentTime: {
+          configurable: true,
+          get: () => progressState.time,
+          set: (next: number) => {
+            progressState.time = next;
+          },
+        },
+        duration: {
+          configurable: true,
+          get: () => 20,
+        },
+        readyState: {
+          configurable: true,
+          get: () => 4,
+        },
+      });
+
+      navigator.sendBeacon = (url: string | URL, data?: BodyInit | null) => {
+        if (typeof data === "string") {
+          try {
+            progressState.beaconPayloads.push({
+              url: String(url),
+              body: JSON.parse(data) as Record<string, unknown>,
+            });
+          } catch {
+            // ignore non-JSON beacons
+          }
+        }
+        return true;
+      };
+    });
+
+    await page.route("**/api/auth/get-session", (route) =>
+      route.fulfill({
+        contentType: "application/json",
+        body: JSON.stringify({
+          session: {
+            id: "sess-1",
+            userId: "user-1",
+            expiresAt: "2099-01-01T00:00:00.000Z",
+          },
+          user: {
+            id: "user-1",
+            email: "agent@example.com",
+            name: "Agent",
+            emailVerified: true,
+            isAnonymous: false,
+          },
+        }),
+      }),
+    );
+
+    await page.route("**/api/history*", (route) => {
+      if (route.request().method() === "GET") {
+        // Saved original-timeline position 15s (5s into first.ts after 10s preroll)
+        return route.fulfill({
+          contentType: "application/json",
+          body: JSON.stringify({
+            epIndex: 0,
+            progress: 15,
+            duration: 40,
+          }),
+        });
+      }
+      return route.fulfill({ status: 200, body: "OK" });
+    });
+
+    await page.route("**/media/*.m3u8", (route) =>
+      route.fulfill({
+        contentType: "application/vnd.apple.mpegurl",
+        headers: { "access-control-allow-origin": "*" },
+        body: [
+          "#EXTM3U",
+          "#EXT-X-VERSION:3",
+          "#EXT-X-TARGETDURATION:10",
+          "#EXT-X-MEDIA-SEQUENCE:0",
+          "#EXT-X-CUE-OUT:10",
+          "#EXTINF:10,",
+          "preroll-ad.ts",
+          "#EXT-X-CUE-IN",
+          "#EXT-X-DISCONTINUITY",
+          "#EXTINF:10,",
+          "first.ts",
+          "#EXT-X-DISCONTINUITY",
+          "#EXT-X-CUE-OUT:10",
+          "#EXTINF:10,",
+          "midroll-ad.ts",
+          "#EXT-X-CUE-IN",
+          "#EXT-X-DISCONTINUITY",
+          "#EXTINF:10,",
+          "last.ts",
+          "#EXT-X-ENDLIST",
+        ].join("\n"),
+      }),
+    );
+
+    await page.route("**/media/*.ts", (route) => {
+      const pathname = new URL(route.request().url()).pathname;
+      const fileName = pathname.split("/").pop() ?? pathname;
+      requestedSegments.push(fileName);
+      return route.fulfill({
+        contentType: "video/mp2t",
+        headers: { "access-control-allow-origin": "*" },
+        body: tsBytes,
+      });
+    });
+
+    await page.goto("/en/watch/fixture/1001/1");
+    await expect(page.locator("#auto-skip")).toBeChecked();
+
+    // Wait for pLoader to process the stripped playlist before verifying restored time
+    await expect
+      .poll(() => requestedSegments.includes("first.ts"), { timeout: 10_000 })
+      .toBe(true);
+
+    // Original progress 15s maps to stripped 5s (15 - 10s preroll)
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (
+              window as unknown as {
+                __progressSyncProbe: { time: number };
+              }
+            ).__progressSyncProbe.time,
+        ),
+      )
+      .toBe(5);
+
+    // Advance to stripped 12s (2s into last.ts = original 32s after 10s preroll + 10s midroll)
+    // and trigger pagehide beacon -> persisted progress must be original-timeline 32s / 40s
+    await page.evaluate(() => {
+      const video = document.querySelector("video");
+      if (!video) throw new Error("Missing player");
+      video.currentTime = 12;
+      window.dispatchEvent(new Event("pagehide"));
+    });
+
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (
+              window as unknown as {
+                __progressSyncProbe: {
+                  beaconPayloads: Array<{
+                    url: string;
+                    body: Record<string, unknown>;
+                  }>;
+                };
+              }
+            ).__progressSyncProbe.beaconPayloads.find(
+              (entry) => entry.url === "/api/history",
+            )?.body,
+        ),
+      )
+      .toMatchObject({
+        progress: 32,
+        duration: 40,
+      });
+  });
 });
 
 function createTsPacket(pid: number, payload: number[], pusi = true): number[] {
@@ -577,5 +951,334 @@ test.describe("ad skip accuracy and timeline calibration", () => {
     );
     expect(fullyCalibrated[0].calibrated).toBe(true);
     expect(fullyCalibrated[0].end).toBeCloseTo(1716.02, 2);
+  });
+
+  test("strips VOD ad segments cleanly while preserving AES-128 implicit IVs, coalescing discontinuities, and leaving live streams intact", async () => {
+    const encryptedVod = [
+      "#EXTM3U",
+      "#EXT-X-VERSION:3",
+      "#EXT-X-TARGETDURATION:10",
+      "#EXT-X-MEDIA-SEQUENCE:10",
+      "#EXT-X-CUE-OUT:10",
+      "#EXTINF:10,",
+      "preroll-ad.ts",
+      "#EXT-X-CUE-IN",
+      "#EXT-X-DISCONTINUITY",
+      '#EXT-X-KEY:METHOD=AES-128,URI="main.key"',
+      "#EXTINF:10,",
+      "main-0.ts",
+      "#EXT-X-DISCONTINUITY",
+      "#EXT-X-KEY:METHOD=NONE",
+      "#EXT-X-CUE-OUT:10",
+      "#EXTINF:5,",
+      "mid-ad-0.ts",
+      "#EXTINF:5,",
+      "mid-ad-1.ts",
+      "#EXT-X-CUE-IN",
+      "#EXT-X-DISCONTINUITY",
+      '#EXT-X-KEY:METHOD=AES-128,URI="main.key"',
+      "#EXTINF:10,",
+      "main-1.ts",
+      "#EXT-X-ENDLIST",
+    ].join("\n");
+
+    const rewritten = await rewritePlaylistWithoutAds(encryptedVod, {
+      playlistUrl: "https://cdn.example.com/hls/index.m3u8",
+      enableMediaFingerprintProbe: false,
+      stripAds: true,
+    });
+
+    expect(rewritten.stripped).toBe(true);
+    expect(rewritten.strippedRanges).toHaveLength(2);
+    expect(rewritten.strippedRanges[0]).toMatchObject({
+      originalStart: 0,
+      originalEnd: 10,
+      strippedCutTime: 0,
+      duration: 10,
+    });
+    expect(rewritten.strippedRanges[1]).toMatchObject({
+      originalStart: 20,
+      originalEnd: 30,
+      strippedCutTime: 10,
+      duration: 10,
+    });
+    expect(rewritten.remainingRawRanges).toEqual([]);
+
+    const lines = rewritten.playlistText.split("\n");
+    expect(lines).not.toContain("preroll-ad.ts");
+    expect(lines).not.toContain("mid-ad-0.ts");
+    expect(lines).not.toContain("mid-ad-1.ts");
+    expect(lines).toContain("main-0.ts");
+    expect(lines).toContain("main-1.ts");
+    // No leading discontinuity before first kept segment; single discontinuity between main-0 and main-1
+    expect(lines.indexOf("main-0.ts")).toBeGreaterThan(-1);
+    expect(
+      lines.slice(0, lines.indexOf("main-0.ts")).includes("#EXT-X-DISCONTINUITY"),
+    ).toBe(false);
+    expect(
+      lines.filter((line) => line === "#EXT-X-DISCONTINUITY"),
+    ).toHaveLength(1);
+    // Implicit AES-128 IVs synthesized from original sequence numbers (11 = 0xb, 14 = 0xe)
+    expect(rewritten.playlistText).toContain(
+      `#EXT-X-KEY:METHOD=AES-128,URI="main.key",IV=0x${(11).toString(16).padStart(32, "0")}`,
+    );
+    expect(rewritten.playlistText).toContain(
+      `#EXT-X-KEY:METHOD=AES-128,URI="main.key",IV=0x${(14).toString(16).padStart(32, "0")}`,
+    );
+
+    // Bidirectional time mapping
+    expect(mapOriginalTimeToStrippedTime(5, rewritten.strippedRanges)).toBe(0);
+    expect(mapOriginalTimeToStrippedTime(15, rewritten.strippedRanges)).toBe(5);
+    expect(mapOriginalTimeToStrippedTime(25, rewritten.strippedRanges)).toBe(
+      10,
+    );
+    expect(mapOriginalTimeToStrippedTime(35, rewritten.strippedRanges)).toBe(
+      15,
+    );
+    expect(mapStrippedTimeToOriginalTime(0, rewritten.strippedRanges)).toBe(10);
+    expect(mapStrippedTimeToOriginalTime(5, rewritten.strippedRanges)).toBe(15);
+    expect(mapStrippedTimeToOriginalTime(15, rewritten.strippedRanges)).toBe(
+      35,
+    );
+
+    // Live playlists (no #EXT-X-ENDLIST) must not be stripped
+    const livePlaylist = [
+      "#EXTM3U",
+      "#EXT-X-TARGETDURATION:10",
+      "#EXTINF:10,",
+      "seg-0.ts",
+      "#EXT-X-CUE-OUT:10",
+      "#EXTINF:10,",
+      "ad-0.ts",
+      "#EXT-X-CUE-IN",
+      "#EXTINF:10,",
+      "seg-1.ts",
+    ].join("\n");
+    const liveResult = stripSkipRangesFromPlaylistText(livePlaylist, [
+      { start: 10, end: 20 },
+    ]);
+    expect(liveResult.stripped).toBe(false);
+    expect(liveResult.playlistText).toBe(livePlaylist);
+  });
+
+  test("ignores unparsed fragments, aligns ad start to minEndPTS, and extrapolates preceding PTS drift", () => {
+    // Unparsed hls.js fragments have start/end populated by alignSliding, but startPTS/endPTS undefined
+    expect(
+      getMediaBoundsFromFragment({
+        start: 100,
+        end: 110,
+        duration: 10,
+      }),
+    ).toBeNull();
+
+    // Immutable playlistOffset takes precedence over mutated start
+    expect(
+      getPlaylistBoundsFromFragment({
+        playlistOffset: 100,
+        start: 102.4,
+        duration: 10,
+      }),
+    ).toEqual({ playlistStart: 100, playlistEnd: 110 });
+
+    const parsedBounds = getMediaBoundsFromFragment({
+      start: 590,
+      end: 600,
+      startPTS: 589.2,
+      endPTS: 599.2,
+      minEndPTS: 598.85,
+    });
+    expect(parsedBounds).toEqual({
+      mediaStart: 589.2,
+      mediaEnd: 599.2,
+      mediaSafeEnd: 598.85,
+    });
+
+    const samples = new Map<string, FragmentTimelineSample>();
+    upsertFragmentTimelineSample(samples, {
+      key: "level=0:cc=0:sn=59:url=main59.ts",
+      cc: 0,
+      playlistStart: 590,
+      playlistEnd: 600,
+      mediaStart: 589.2,
+      mediaEnd: 599.2,
+      mediaSafeEnd: 598.85,
+    });
+    upsertFragmentTimelineSample(samples, {
+      key: "level=0:cc=1:sn=60:url=ad0.ts",
+      cc: 1,
+      playlistStart: 600,
+      playlistEnd: 610,
+      mediaStart: 599.2,
+      mediaEnd: 609.2,
+    });
+
+    // Ad start aligns to earlier minEndPTS (598.85) so ad audio does not bleed during A/V tail gap
+    const mappedAtBoundary = mapSkipRangesToMediaTime(
+      buildTimelineSampleIndex(samples),
+      [{ start: 600, end: 620 }],
+    );
+    expect(mappedAtBoundary[0].calibrated).toBe(true);
+    expect(mappedAtBoundary[0].start).toBeCloseTo(598.85, 2);
+
+    // Unbuffered ad range 30s ahead extrapolates preceding -0.8s PTS drift
+    const extrapolated = mapSkipRangesToMediaTime(
+      buildTimelineSampleIndex(samples),
+      [{ start: 640, end: 660 }],
+    );
+    expect(extrapolated[0].calibrated).toBe(true);
+    expect(extrapolated[0].start).toBeCloseTo(639.2, 2);
+    expect(extrapolated[0].end).toBeCloseTo(659.2, 2);
+  });
+
+  test("resolves implicit #EXT-X-BYTERANGE offsets before stripping ad segments", () => {
+    const byteRangeVod = [
+      "#EXTM3U",
+      "#EXT-X-VERSION:4",
+      "#EXT-X-TARGETDURATION:10",
+      "#EXTINF:10,",
+      "#EXT-X-BYTERANGE:100@0",
+      "bundle.ts",
+      "#EXT-X-CUE-OUT:10",
+      "#EXTINF:10,",
+      "#EXT-X-BYTERANGE:150",
+      "bundle.ts",
+      "#EXT-X-CUE-IN",
+      "#EXTINF:10,",
+      "#EXT-X-BYTERANGE:200",
+      "bundle.ts",
+      "#EXT-X-ENDLIST",
+    ].join("\n");
+
+    const stripped = stripSkipRangesFromPlaylistText(
+      byteRangeVod,
+      [{ start: 10, end: 20 }],
+      { playlistUrl: "https://cdn.example.com/hls/index.m3u8" },
+    );
+
+    expect(stripped.stripped).toBe(true);
+    expect(stripped.playlistText).toContain("#EXT-X-BYTERANGE:100@0");
+    // Final retained segment must retain its original byte offset (100 + 150 = 250)
+    expect(stripped.playlistText).toContain("#EXT-X-BYTERANGE:200@250");
+    expect(stripped.playlistText).not.toContain("#EXT-X-BYTERANGE:150");
+
+    // Malformed leading implicit byte-range with no prior offset is left unstripped
+    const malformedByteRangeVod = [
+      "#EXTM3U",
+      "#EXT-X-VERSION:4",
+      "#EXT-X-TARGETDURATION:10",
+      "#EXTINF:10,",
+      "#EXT-X-BYTERANGE:100",
+      "bundle.ts",
+      "#EXTINF:10,",
+      "#EXT-X-BYTERANGE:150",
+      "bundle.ts",
+      "#EXT-X-ENDLIST",
+    ].join("\n");
+
+    const unchanged = stripSkipRangesFromPlaylistText(
+      malformedByteRangeVod,
+      [{ start: 0, end: 10 }],
+      { playlistUrl: "https://cdn.example.com/hls/index.m3u8" },
+    );
+    expect(unchanged.stripped).toBe(false);
+    expect(unchanged.playlistText).toBe(malformedByteRangeVod);
+  });
+
+  test("enforces maxTotalProbeDurationMs on stalling fetches without poisoning fingerprint cache", async () => {
+    const mainSps = [
+      0x67, 0x64, 0x00, 0x28, 0xac, 0xd9, 0x40, 0x78, 0x02, 0x27, 0xe5, 0xc0,
+      0x44, 0x00, 0x00, 0x03, 0x00, 0x04, 0x00, 0x00, 0x03, 0x00, 0xf0, 0x3c,
+      0x60, 0xc6, 0x58,
+    ];
+    const adSps = [
+      0x67, 0x42, 0xc0, 0x1f, 0xda, 0x01, 0x40, 0x16, 0xec, 0x04, 0x40, 0x00,
+      0x00, 0x03, 0x00, 0x40, 0x00, 0x00, 0x0f, 0x03, 0xc6, 0x0c, 0x65, 0x80,
+    ];
+
+    const playlist = [
+      "#EXTM3U",
+      "#EXT-X-VERSION:3",
+      "#EXT-X-TARGETDURATION:10",
+      "#EXT-X-CUE-OUT:10",
+      "#EXTINF:10,",
+      "https://cdn.example.com/budget-test/cue-ad-0.ts",
+      "#EXT-X-CUE-IN",
+      "#EXT-X-DISCONTINUITY",
+      "#EXTINF:35,",
+      "https://cdn.example.com/budget-test/main-0.ts",
+      "#EXTINF:35,",
+      "https://cdn.example.com/budget-test/main-1.ts",
+      "#EXT-X-DISCONTINUITY",
+      "#EXTINF:5,",
+      "https://cdn.example.com/budget-test/untagged-ad-0.ts",
+      "#EXTINF:5,",
+      "https://cdn.example.com/budget-test/untagged-ad-1.ts",
+      "#EXT-X-DISCONTINUITY",
+      "#EXTINF:35,",
+      "https://cdn.example.com/budget-test/main-2.ts",
+      "#EXT-X-ENDLIST",
+    ].join("\n");
+
+    const originalFetch = globalThis.fetch;
+    try {
+      // Phase 1: Stalling fetches must abort promptly at maxTotalProbeDurationMs
+      globalThis.fetch = (_input: RequestInfo | URL, init?: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => {
+          const onAbort = () =>
+            reject(new DOMException("Aborted", "AbortError"));
+          if (init?.signal?.aborted) {
+            onAbort();
+            return;
+          }
+          init?.signal?.addEventListener("abort", onAbort, { once: true });
+        });
+
+      const startedAt = Date.now();
+      const budgeted = await rewritePlaylistWithoutAds(playlist, {
+        playlistUrl: "https://cdn.example.com/budget-test/index.m3u8",
+        playbackTime: 0,
+        enableMediaFingerprintProbe: true,
+        maxTotalProbeDurationMs: 120,
+        stripAds: true,
+      });
+      const elapsedMs = Date.now() - startedAt;
+
+      expect(elapsedMs).toBeLessThan(800);
+      expect(budgeted.stripped).toBe(true);
+      expect(budgeted.playlistText).not.toContain("cue-ad-0.ts");
+      expect(budgeted.hasUnprobedCandidates).toBe(true);
+
+      // Phase 2: Background follow-up probe must still detect untagged-ad (cache not poisoned)
+      globalThis.fetch = async (input: RequestInfo | URL) => {
+        const url = String(input);
+        const isAd = url.includes("untagged-ad");
+        const segmentBytes = buildSyntheticTsSegment({
+          spsBytes: isAd ? adSps : mainSps,
+          ppsBytes: isAd ? [0x68, 0xce, 0x3c, 0x80] : [0x68, 0xeb, 0xe3, 0x11],
+        });
+        return new Response(Buffer.from(segmentBytes), {
+          status: 206,
+          headers: {
+            "Content-Range": `bytes 0-${segmentBytes.byteLength - 1}/${
+              isAd ? 900_000 : 300_000
+            }`,
+          },
+        });
+      };
+
+      const followUpRanges =
+        await parseAdSkipRangesFromPlaylistTextWithSideChannel(playlist, {
+          playlistUrl: "https://cdn.example.com/budget-test/index.m3u8",
+          playbackTime: 0,
+          enableMediaFingerprintProbe: true,
+        });
+
+      expect(followUpRanges).toEqual([
+        { start: 0, end: 10 },
+        { start: 80, end: 90 },
+      ]);
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 });

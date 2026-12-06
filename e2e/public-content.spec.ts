@@ -17,6 +17,89 @@ test.describe("public content", () => {
     await expect(page.getByRole("link", { name: /Bullet Train/ })).toBeVisible();
   });
 
+  test("recovers search input entered during a concurrent ViewTransition preparation window", async ({
+    page,
+  }) => {
+    await page.addInitScript(() => {
+      type StartViewTransitionArg =
+        | (() => Promise<void> | void)
+        | { update?: () => Promise<void> | void; types?: string[] };
+      type BlackoutWindow = Window & {
+        __inVtBlackout?: boolean;
+        __vtBlackoutTriggered?: boolean;
+        __releaseVtBlackout?: () => void;
+      };
+      const win = window as BlackoutWindow;
+      const doc = document as Document & {
+        startViewTransition?: (arg?: StartViewTransitionArg) => unknown;
+      };
+      const orig = doc.startViewTransition?.bind(doc);
+      if (!orig) return;
+
+      doc.startViewTransition = (arg?: StartViewTransitionArg) => {
+        const updateFn = typeof arg === "function" ? arg : arg?.update;
+        const focused = document.activeElement?.getAttribute?.("name");
+        if (focused === "query" && updateFn && !win.__vtBlackoutTriggered) {
+          win.__vtBlackoutTriggered = true;
+          win.__inVtBlackout = true;
+          const delayedUpdate = async () => {
+            await new Promise<void>((resolve) => {
+              const timer = window.setTimeout(resolve, 2000);
+              win.__releaseVtBlackout = () => {
+                window.clearTimeout(timer);
+                resolve();
+              };
+            });
+            win.__inVtBlackout = false;
+            return updateFn();
+          };
+          return orig(
+            typeof arg === "function"
+              ? delayedUpdate
+              : { ...arg, update: delayedUpdate },
+          );
+        }
+        return orig(arg);
+      };
+    });
+
+    await page.route("**/_next/static/chunks/*.js", async (route) => {
+      const response = await route.fetch();
+      const body = await response.text();
+      if (
+        (body.includes("SearchDialog") || body.includes("color-scheme")) &&
+        !body.includes("animate-caret-cycle")
+      ) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      }
+      await route.fulfill({ response, body });
+    });
+
+    await page.goto("/en", { waitUntil: "domcontentloaded" });
+
+    const search = page.locator('input[name="query"]:not([readonly])');
+    await expect(search).toBeFocused({ timeout: 10000 });
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          Boolean(
+            (window as Window & { __inVtBlackout?: boolean }).__inVtBlackout,
+          ),
+        ),
+      )
+      .toBe(true);
+
+    await search.fill("bullet");
+    await page.evaluate(() => {
+      (
+        window as Window & { __releaseVtBlackout?: () => void }
+      ).__releaseVtBlackout?.();
+    });
+
+    await expect(page).toHaveURL(/\/en\?q=bullet$/);
+    await expect(page.getByRole("link", { name: /Bullet Train/ })).toBeVisible();
+  });
+
   test("renders initial results from the query string", async ({ page }) => {
     await page.goto("/en?q=bullet");
 
