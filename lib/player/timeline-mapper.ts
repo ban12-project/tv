@@ -1,6 +1,7 @@
 const TIMELINE_SAMPLE_LIMIT = 10_000;
 const TIMELINE_BOUNDARY_EPSILON_SECONDS = 0.05;
-const TIMELINE_BOUNDARY_CONVERGENCE_SECONDS = 0.25;
+const TIMELINE_BOUNDARY_CONVERGENCE_SECONDS = 0.6;
+const TIMELINE_PRECEDING_DRIFT_LOOKBACK_SECONDS = 60;
 
 export interface HlsFragmentLike {
   cc?: number;
@@ -9,6 +10,7 @@ export interface HlsFragmentLike {
   endPTS?: number;
   level?: number;
   minEndPTS?: number;
+  playlistOffset?: number;
   relurl?: string;
   sn?: number | string;
   start?: number;
@@ -23,6 +25,7 @@ export interface FragmentTimelineSample {
   playlistEnd: number;
   mediaStart?: number;
   mediaEnd?: number;
+  mediaSafeEnd?: number;
 }
 
 export interface TimelineMappedRange {
@@ -83,6 +86,7 @@ export function upsertFragmentTimelineSample(
     : sample.playlistEnd;
   const mediaStart = sample.mediaStart ?? existing?.mediaStart;
   const mediaEnd = sample.mediaEnd ?? existing?.mediaEnd;
+  const mediaSafeEnd = sample.mediaSafeEnd ?? existing?.mediaSafeEnd;
   const willBeIndexed = isFiniteNumber(mediaStart) && isFiniteNumber(mediaEnd);
 
   if (
@@ -90,7 +94,8 @@ export function upsertFragmentTimelineSample(
     existing.playlistStart === playlistStart &&
     existing.playlistEnd === playlistEnd &&
     existing.mediaStart === mediaStart &&
-    existing.mediaEnd === mediaEnd
+    existing.mediaEnd === mediaEnd &&
+    existing.mediaSafeEnd === mediaSafeEnd
   ) {
     samples.delete(sample.key);
     samples.set(sample.key, existing);
@@ -107,6 +112,7 @@ export function upsertFragmentTimelineSample(
     playlistEnd,
     mediaStart,
     mediaEnd,
+    mediaSafeEnd,
   });
 
   return {
@@ -134,7 +140,11 @@ export function cleanupTimelineSamples(
 }
 
 export function getPlaylistBoundsFromFragment(frag: HlsFragmentLike) {
-  const playlistStart = isFiniteNumber(frag.start) ? frag.start : null;
+  const playlistStart = isFiniteNumber(frag.playlistOffset)
+    ? frag.playlistOffset
+    : isFiniteNumber(frag.start)
+      ? frag.start
+      : null;
   const duration = isFiniteNumber(frag.duration) ? frag.duration : null;
   if (playlistStart === null || duration === null || duration <= 0) {
     return null;
@@ -147,14 +157,21 @@ export function getPlaylistBoundsFromFragment(frag: HlsFragmentLike) {
 }
 
 export function getMediaBoundsFromFragment(frag: HlsFragmentLike) {
-  const mediaStart = isFiniteNumber(frag.start) ? frag.start : null;
-  const mediaEnd = isFiniteNumber(frag.end) ? frag.end : null;
+  const mediaStart = isFiniteNumber(frag.startPTS) ? frag.startPTS : null;
+  const mediaEnd = isFiniteNumber(frag.endPTS) ? frag.endPTS : null;
 
   if (mediaStart === null || mediaEnd === null || mediaEnd <= mediaStart) {
     return null;
   }
 
-  return { mediaStart, mediaEnd };
+  const mediaSafeEnd =
+    isFiniteNumber(frag.minEndPTS) &&
+    frag.minEndPTS > mediaStart &&
+    frag.minEndPTS <= mediaEnd
+      ? frag.minEndPTS
+      : undefined;
+
+  return { mediaStart, mediaEnd, mediaSafeEnd };
 }
 
 export function buildTimelineSampleIndex(
@@ -250,8 +267,18 @@ function mapPlaylistTimeToMediaTime(
       distToEnd <= TIMELINE_BOUNDARY_EPSILON_SECONDS &&
       distToEnd < distToStart
     ) {
-      endingCandidate =
-        endingCandidate === null ? mapped : Math.max(endingCandidate, mapped);
+      if (role === "start") {
+        const safeEnd = isFiniteNumber(sample.mediaSafeEnd)
+          ? Math.min(mapped, sample.mediaSafeEnd)
+          : mapped;
+        endingCandidate =
+          endingCandidate === null
+            ? safeEnd
+            : Math.min(endingCandidate, safeEnd);
+      } else {
+        endingCandidate =
+          endingCandidate === null ? mapped : Math.max(endingCandidate, mapped);
+      }
     } else if (
       distToStart <= TIMELINE_BOUNDARY_EPSILON_SECONDS &&
       distToStart <= distToEnd
@@ -331,6 +358,35 @@ function mapSkipRangeToMediaTime(
       0,
       anchorMediaTime - Math.max(0, anchorPlaylistTime - range.start),
     );
+  } else if (mappedStart === null && mappedEnd === null && samples.length > 0) {
+    // Before the ad start fragment itself is demuxed, extrapolate cumulative
+    // PTS drift from the nearest preceding calibrated sample so we still jump
+    // before ad audio enters the playback pipeline.
+    let anchor: FragmentTimelineSample | null = null;
+    for (const sample of samples) {
+      if (
+        sample.playlistEnd <= range.start + TIMELINE_BOUNDARY_EPSILON_SECONDS &&
+        range.start - sample.playlistEnd <=
+          TIMELINE_PRECEDING_DRIFT_LOOKBACK_SECONDS &&
+        isFiniteNumber(sample.mediaEnd)
+      ) {
+        anchor = sample;
+      } else if (
+        sample.playlistEnd >
+        range.start + TIMELINE_BOUNDARY_EPSILON_SECONDS
+      ) {
+        break;
+      }
+    }
+    if (anchor && isFiniteNumber(anchor.mediaEnd)) {
+      const startDrift =
+        (isFiniteNumber(anchor.mediaSafeEnd)
+          ? anchor.mediaSafeEnd
+          : anchor.mediaEnd) - anchor.playlistEnd;
+      const endDrift = anchor.mediaEnd - anchor.playlistEnd;
+      mappedStart = Math.max(0, range.start + startDrift);
+      mappedEnd = Math.max(mappedStart, range.end + endDrift);
+    }
   }
 
   if (mappedStart === null || mappedEnd === null || mappedEnd <= mappedStart) {
