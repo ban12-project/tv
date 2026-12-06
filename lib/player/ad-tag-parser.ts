@@ -86,10 +86,16 @@ export interface SkipRangeParseStatusResult {
   hasUnprobedCandidates: boolean;
 }
 
+interface ByteRangeSpec {
+  length: number;
+  offset: number;
+}
+
 interface SegmentTimelineEntry {
   start: number;
   end: number;
   url: string;
+  byteRange?: ByteRangeSpec | null;
   startsAfterDiscontinuity: boolean;
   discontinuityGroup: number;
   keyId: string | null;
@@ -1066,16 +1072,27 @@ function buildSegmentFingerprint(
   };
 }
 
-function createTimeoutSignal(parentSignal: AbortSignal | undefined): {
+function createTimeoutSignal(
+  parentSignal: AbortSignal | undefined,
+  budgetSignal?: AbortSignal,
+): {
   signal: AbortSignal;
   cleanup: () => void;
 } {
   const controller = new AbortController();
   const abortFromParent = () => controller.abort(parentSignal?.reason);
+  const abortFromBudget = () => controller.abort(budgetSignal?.reason);
+
   if (parentSignal?.aborted) {
     abortFromParent();
   } else {
     parentSignal?.addEventListener("abort", abortFromParent, { once: true });
+  }
+
+  if (budgetSignal?.aborted) {
+    abortFromBudget();
+  } else {
+    budgetSignal?.addEventListener("abort", abortFromBudget, { once: true });
   }
 
   const timeout = setTimeout(() => {
@@ -1087,6 +1104,7 @@ function createTimeoutSignal(parentSignal: AbortSignal | undefined): {
     cleanup: () => {
       clearTimeout(timeout);
       parentSignal?.removeEventListener("abort", abortFromParent);
+      budgetSignal?.removeEventListener("abort", abortFromBudget);
     },
   };
 }
@@ -1133,36 +1151,57 @@ async function probeSegmentFingerprint(
   segment: SegmentTimelineEntry,
   options: {
     signal?: AbortSignal;
+    budgetSignal?: AbortSignal;
     byteLength: number;
     cache: Map<string, SegmentFingerprint | null>;
   },
 ): Promise<SegmentFingerprint | null> {
-  if (options.cache.has(segment.url)) {
-    const cached = options.cache.get(segment.url) ?? null;
-    options.cache.delete(segment.url);
-    options.cache.set(segment.url, cached);
+  const cacheKey = segment.byteRange
+    ? `${segment.url}#bytes=${segment.byteRange.offset}+${segment.byteRange.length}`
+    : segment.url;
+
+  if (options.cache.has(cacheKey)) {
+    const cached = options.cache.get(cacheKey) ?? null;
+    options.cache.delete(cacheKey);
+    options.cache.set(cacheKey, cached);
     return cached;
   }
 
-  const timeoutSignal = createTimeoutSignal(options.signal);
+  if (options.signal?.aborted) {
+    throw new DOMException("Aborted", "AbortError");
+  }
+  if (options.budgetSignal?.aborted) {
+    return null;
+  }
+
+  const rangeStart = segment.byteRange?.offset ?? 0;
+  const maxProbeLength = segment.byteRange
+    ? Math.min(options.byteLength, segment.byteRange.length)
+    : options.byteLength;
+  const rangeEnd = rangeStart + Math.max(0, maxProbeLength - 1);
+
+  const timeoutSignal = createTimeoutSignal(
+    options.signal,
+    options.budgetSignal,
+  );
   try {
     const response = await fetch(segment.url, {
       headers: {
-        Range: `bytes=0-${Math.max(0, options.byteLength - 1)}`,
+        Range: `bytes=${rangeStart}-${rangeEnd}`,
       },
       signal: timeoutSignal.signal,
     });
 
     if (!response.ok) {
-      options.cache.set(segment.url, null);
+      options.cache.set(cacheKey, null);
       return null;
     }
 
     let bytes: Uint8Array | null = null;
-    let totalBytes: number | null = null;
+    let totalBytes: number | null = segment.byteRange?.length ?? null;
 
     if (response.status === 206) {
-      totalBytes = getContentRangeTotalBytes(
+      totalBytes ??= getContentRangeTotalBytes(
         response.headers.get("Content-Range"),
       );
       bytes = new Uint8Array(await response.arrayBuffer());
@@ -1171,19 +1210,26 @@ async function probeSegmentFingerprint(
         response.headers.get("Content-Length") ?? "",
         10,
       );
-      totalBytes =
+      totalBytes ??=
         Number.isFinite(contentLength) && contentLength > 0
           ? contentLength
           : null;
-      bytes = await readPartialResponseBytes(response, options.byteLength);
+      bytes = await readPartialResponseBytes(
+        response,
+        rangeStart + maxProbeLength,
+      );
+      if (bytes && rangeStart > 0) {
+        bytes =
+          bytes.byteLength > rangeStart ? bytes.subarray(rangeStart) : null;
+      }
     } else {
       await response.body?.cancel();
-      options.cache.set(segment.url, null);
+      options.cache.set(cacheKey, null);
       return null;
     }
 
     if (!bytes || bytes.byteLength === 0) {
-      options.cache.set(segment.url, null);
+      options.cache.set(cacheKey, null);
       return null;
     }
 
@@ -1192,7 +1238,7 @@ async function probeSegmentFingerprint(
       totalBytes,
       url: segment.url,
     });
-    options.cache.set(segment.url, fingerprint);
+    options.cache.set(cacheKey, fingerprint);
     if (options.cache.size > MEDIA_FINGERPRINT_PROBE_CACHE_LIMIT) {
       const firstKey = options.cache.keys().next().value;
       if (firstKey) {
@@ -1202,13 +1248,24 @@ async function probeSegmentFingerprint(
     return fingerprint;
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") {
-      if (!options.signal?.aborted) {
-        options.cache.set(segment.url, null);
+      if (options.signal?.aborted) {
+        throw err;
+      }
+      if (options.budgetSignal?.aborted) {
+        // Total startup probe budget expired: do not poison the cache so
+        // background follow-up probing can inspect this segment later.
         return null;
       }
-      throw err;
+      options.cache.set(cacheKey, null);
+      return null;
     }
-    options.cache.set(segment.url, null);
+    if (options.signal?.aborted) {
+      throw new DOMException("Aborted", "AbortError");
+    }
+    if (options.budgetSignal?.aborted) {
+      return null;
+    }
+    options.cache.set(cacheKey, null);
     return null;
   } finally {
     timeoutSignal.cleanup();
@@ -1219,14 +1276,18 @@ async function mapWithConcurrency<T, R>(
   items: T[],
   limit: number,
   mapper: (item: T) => Promise<R>,
-): Promise<R[]> {
-  const results = new Array<R>(items.length);
+  stopSignal?: AbortSignal,
+): Promise<(R | undefined)[]> {
+  const results = new Array<R | undefined>(items.length);
   let nextIndex = 0;
   const workerCount = Math.min(Math.max(1, limit), items.length);
 
   await Promise.all(
     Array.from({ length: workerCount }, async () => {
       while (nextIndex < items.length) {
+        if (stopSignal?.aborted) {
+          break;
+        }
         const currentIndex = nextIndex;
         nextIndex += 1;
         results[currentIndex] = await mapper(items[currentIndex]);
@@ -1450,6 +1511,31 @@ function inferStructuralDiscontinuitySkipRanges(
   return mergeSkipRanges(ranges);
 }
 
+function resolveByteRangeTag(
+  line: string,
+  resolvedUri: string,
+  nextOffsetByUri: Map<string, number>,
+): ByteRangeSpec | null {
+  const match = line.match(/^#EXT-X-BYTERANGE\s*:\s*(\d+)(?:@(\d+))?\s*$/i);
+  if (!match) return null;
+
+  const length = Number.parseInt(match[1], 10);
+  if (!Number.isFinite(length) || length <= 0) return null;
+
+  let offset: number;
+  if (match[2] !== undefined) {
+    offset = Number.parseInt(match[2], 10);
+    if (!Number.isFinite(offset) || offset < 0) return null;
+  } else {
+    const implicitOffset = nextOffsetByUri.get(resolvedUri);
+    if (implicitOffset === undefined) return null;
+    offset = implicitOffset;
+  }
+
+  nextOffsetByUri.set(resolvedUri, offset + length);
+  return { length, offset };
+}
+
 function parsePlaylistText(
   text: string,
   options: ParsePlaylistTextOptions = {},
@@ -1459,6 +1545,7 @@ function parsePlaylistText(
 
   let currentTime = options.timelineStart ?? 0;
   let pendingSegmentDuration: number | null = null;
+  let pendingByteRangeLine: string | null = null;
   let programDateTimeAnchorMs: number | null = null;
   let programDateTimeAnchorTimeline: number | null = null;
   let activeCueOutStart: number | null = null;
@@ -1472,6 +1559,7 @@ function parsePlaylistText(
   const ranges: SkipRange[] = [];
   const segments: SegmentTimelineEntry[] = [];
   const activeDaterangeStarts = new Map<string, number>();
+  const nextByteRangeOffsetByUri = new Map<string, number>();
 
   const findBoundedOpenRangeEnd = (start: number, fallbackEnd: number) => {
     const nextDiscontinuity = discontinuityBoundaries.find(
@@ -1582,6 +1670,11 @@ function parsePlaylistText(
       if (line.startsWith("#EXT-X-MAP")) {
         const attrs = parseTagAttributes(line.replace(/^#EXT-X-MAP/, ""));
         currentMapUri = getTagAttribute(attrs, "URI") ?? null;
+        continue;
+      }
+
+      if (line.startsWith("#EXT-X-BYTERANGE")) {
+        pendingByteRangeLine = line;
         continue;
       }
 
@@ -1709,16 +1802,26 @@ function parsePlaylistText(
     if (pendingSegmentDuration !== null) {
       const start = currentTime;
       currentTime += pendingSegmentDuration;
+      const resolvedUrl = resolveSegmentUrl(line, options.playlistUrl);
+      const byteRange = pendingByteRangeLine
+        ? resolveByteRangeTag(
+            pendingByteRangeLine,
+            resolvedUrl,
+            nextByteRangeOffsetByUri,
+          )
+        : null;
       segments.push({
         start,
         end: currentTime,
-        url: resolveSegmentUrl(line, options.playlistUrl),
+        url: resolvedUrl,
+        byteRange,
         startsAfterDiscontinuity: pendingDiscontinuity,
         discontinuityGroup: currentDiscontinuityGroup,
         keyId: currentKeyId,
         mapUri: currentMapUri,
       });
       pendingSegmentDuration = null;
+      pendingByteRangeLine = null;
       pendingDiscontinuity = false;
     }
   }
@@ -2041,24 +2144,17 @@ async function inferMediaFingerprintSkipRanges(
   const maxTotalProbeDurationMs = options.maxTotalProbeDurationMs;
   const probeStartedAt =
     typeof performance !== "undefined" ? performance.now() : Date.now();
+  const hasFiniteBudget =
+    maxTotalProbeDurationMs !== undefined &&
+    Number.isFinite(maxTotalProbeDurationMs);
   const isDeadlineExceeded = () => {
-    if (
-      maxTotalProbeDurationMs === undefined ||
-      !Number.isFinite(maxTotalProbeDurationMs)
-    ) {
+    if (!hasFiniteBudget) {
       return false;
     }
     const now =
       typeof performance !== "undefined" ? performance.now() : Date.now();
     return now - probeStartedAt >= maxTotalProbeDurationMs;
   };
-
-  const probe = (segment: SegmentTimelineEntry) =>
-    probeSegmentFingerprint(segment, {
-      signal,
-      byteLength,
-      cache: mediaFingerprintProbeCache,
-    });
 
   const candidateBlocks: DiscontinuityBlock[] = [];
   for (const block of blocks) {
@@ -2093,6 +2189,10 @@ async function inferMediaFingerprintSkipRanges(
     return { ranges: [], hasUnprobedCandidates };
   }
 
+  if (hasFiniteBudget && maxTotalProbeDurationMs <= 0) {
+    return { ranges: [], hasUnprobedCandidates: true };
+  }
+
   const baselineSegments = selectBaselineSegments(
     segments,
     blocks,
@@ -2103,130 +2203,187 @@ async function inferMediaFingerprintSkipRanges(
     return { ranges: [], hasUnprobedCandidates };
   }
 
-  const baseline = buildFingerprintBaseline(
-    await mapWithConcurrency(
+  const budgetController = hasFiniteBudget ? new AbortController() : undefined;
+  let budgetExpired = false;
+  const budgetTimer =
+    budgetController && hasFiniteBudget
+      ? setTimeout(() => {
+          budgetExpired = true;
+          budgetController.abort();
+        }, maxTotalProbeDurationMs)
+      : undefined;
+
+  const probe = (segment: SegmentTimelineEntry) =>
+    probeSegmentFingerprint(segment, {
+      signal,
+      budgetSignal: budgetController?.signal,
+      byteLength,
+      cache: mediaFingerprintProbeCache,
+    });
+
+  try {
+    const baselineFingerprints = await mapWithConcurrency(
       baselineSegments,
       MEDIA_FINGERPRINT_PROBE_CONCURRENCY,
       probe,
-    ),
-  );
-  if (!baseline) {
-    return { ranges: [], hasUnprobedCandidates: true };
-  }
-
-  const ranges: SkipRange[] = [...existingRanges];
-  let checkedDiscontinuities = 0;
-
-  for (const block of inWindowCandidates) {
-    if (isDeadlineExceeded()) {
-      hasUnprobedCandidates = true;
-      break;
-    }
-
-    checkedDiscontinuities += 1;
-    if (checkedDiscontinuities > DISCONTINUITY_PROBE_LIMIT) {
-      hasUnprobedCandidates = true;
-      break;
-    }
-
-    const candidateSegments = block.segments;
-    const initialCount = Math.min(
-      candidateSegments.length,
-      INITIAL_CANDIDATE_PROBE_SEGMENTS,
-    );
-    const initialFingerprints = await mapWithConcurrency(
-      candidateSegments.slice(0, initialCount),
-      MEDIA_FINGERPRINT_PROBE_CONCURRENCY,
-      probe,
+      budgetController?.signal,
     );
     if (signal?.aborted) {
       throw new DOMException("Aborted", "AbortError");
     }
 
-    const firstEvidence = getSegmentAnomalyEvidence(
-      initialFingerprints[0] ?? null,
-      baseline,
+    const baseline = buildFingerprintBaseline(
+      baselineFingerprints.map((item) => item ?? null),
     );
-    if (!isAnomalousSegment(firstEvidence)) {
-      continue;
+    if (!baseline) {
+      return { ranges: [], hasUnprobedCandidates: true };
     }
 
-    const remainingFingerprints =
-      candidateSegments.length > initialCount
-        ? await mapWithConcurrency(
-            candidateSegments.slice(initialCount),
-            MEDIA_FINGERPRINT_PROBE_CONCURRENCY,
-            probe,
-          )
-        : [];
-    if (signal?.aborted) {
-      throw new DOMException("Aborted", "AbortError");
-    }
+    const ranges: SkipRange[] = [...existingRanges];
+    let checkedDiscontinuities = 0;
 
-    const candidateFingerprints = [
-      ...initialFingerprints,
-      ...remainingFingerprints,
-    ];
-    const anomalySegments: SegmentTimelineEntry[] = [];
-    let hasStrongAnomaly = false;
+    for (const block of inWindowCandidates) {
+      if (budgetExpired || isDeadlineExceeded()) {
+        hasUnprobedCandidates = true;
+        break;
+      }
 
-    for (
-      let probeIndex = 0;
-      probeIndex < candidateSegments.length;
-      probeIndex++
-    ) {
-      const currentSegment = candidateSegments[probeIndex];
-      const fingerprint = candidateFingerprints[probeIndex];
-      const evidence = getSegmentAnomalyEvidence(fingerprint, baseline);
+      checkedDiscontinuities += 1;
+      if (checkedDiscontinuities > DISCONTINUITY_PROBE_LIMIT) {
+        hasUnprobedCandidates = true;
+        break;
+      }
 
-      if (isAnomalousSegment(evidence)) {
-        hasStrongAnomaly ||= evidence.strong > 0;
-        anomalySegments.push(currentSegment);
+      const candidateSegments = block.segments;
+      const initialCount = Math.min(
+        candidateSegments.length,
+        INITIAL_CANDIDATE_PROBE_SEGMENTS,
+      );
+      const initialFingerprints = await mapWithConcurrency(
+        candidateSegments.slice(0, initialCount),
+        MEDIA_FINGERPRINT_PROBE_CONCURRENCY,
+        probe,
+        budgetController?.signal,
+      );
+      if (signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
+      }
+
+      const firstFingerprint = initialFingerprints[0] ?? null;
+      if ((budgetExpired || isDeadlineExceeded()) && !firstFingerprint) {
+        hasUnprobedCandidates = true;
+        break;
+      }
+
+      const firstEvidence = getSegmentAnomalyEvidence(
+        firstFingerprint,
+        baseline,
+      );
+      if (!isAnomalousSegment(firstEvidence)) {
+        if (budgetExpired || isDeadlineExceeded()) {
+          hasUnprobedCandidates = true;
+          break;
+        }
         continue;
       }
 
-      // Bridge a short tail segment (< 1.25s) at the end of an anomalous
-      // discontinuity block when it does not match the main content's SPS hash.
-      const isLastSegmentInBlock = probeIndex === candidateSegments.length - 1;
-      const tailDuration = currentSegment.end - currentSegment.start;
-      const matchesBaselineSps =
-        fingerprint?.spsHash !== null &&
-        fingerprint?.spsHash !== undefined &&
-        baseline.spsHash !== null &&
-        fingerprint.spsHash === baseline.spsHash;
-      if (
-        isLastSegmentInBlock &&
-        anomalySegments.length >= MIN_ANOMALY_SEGMENTS &&
-        tailDuration <= MAX_TAIL_SEGMENT_BRIDGE_SECONDS &&
-        !matchesBaselineSps
-      ) {
-        anomalySegments.push(currentSegment);
+      const remainingFingerprints =
+        candidateSegments.length > initialCount &&
+        !budgetExpired &&
+        !isDeadlineExceeded()
+          ? await mapWithConcurrency(
+              candidateSegments.slice(initialCount),
+              MEDIA_FINGERPRINT_PROBE_CONCURRENCY,
+              probe,
+              budgetController?.signal,
+            )
+          : [];
+      if (signal?.aborted) {
+        throw new DOMException("Aborted", "AbortError");
       }
-      break;
+
+      const blockCutShortByBudget =
+        (budgetExpired || isDeadlineExceeded()) &&
+        candidateSegments.length > initialCount;
+      if (blockCutShortByBudget) {
+        hasUnprobedCandidates = true;
+      }
+
+      const candidateFingerprints = [
+        ...initialFingerprints.map((item) => item ?? null),
+        ...remainingFingerprints.map((item) => item ?? null),
+      ];
+      const anomalySegments: SegmentTimelineEntry[] = [];
+      let hasStrongAnomaly = false;
+
+      for (
+        let probeIndex = 0;
+        probeIndex < candidateSegments.length;
+        probeIndex++
+      ) {
+        const currentSegment = candidateSegments[probeIndex];
+        const fingerprint = candidateFingerprints[probeIndex] ?? null;
+        const evidence = getSegmentAnomalyEvidence(fingerprint, baseline);
+
+        if (isAnomalousSegment(evidence)) {
+          hasStrongAnomaly ||= evidence.strong > 0;
+          anomalySegments.push(currentSegment);
+          continue;
+        }
+
+        // Bridge a short tail segment (< 1.25s) at the end of an anomalous
+        // discontinuity block when it does not match the main content's SPS hash.
+        const isLastSegmentInBlock =
+          probeIndex === candidateSegments.length - 1;
+        const tailDuration = currentSegment.end - currentSegment.start;
+        const matchesBaselineSps =
+          fingerprint?.spsHash !== null &&
+          fingerprint?.spsHash !== undefined &&
+          baseline.spsHash !== null &&
+          fingerprint.spsHash === baseline.spsHash;
+        if (
+          isLastSegmentInBlock &&
+          anomalySegments.length >= MIN_ANOMALY_SEGMENTS &&
+          tailDuration <= MAX_TAIL_SEGMENT_BRIDGE_SECONDS &&
+          !matchesBaselineSps
+        ) {
+          anomalySegments.push(currentSegment);
+        }
+        break;
+      }
+
+      if (anomalySegments.length > 0) {
+        const first = anomalySegments[0];
+        const last = anomalySegments[anomalySegments.length - 1];
+        const anomalyDuration = last.end - first.start;
+        const abutsPreviousAnomaly = ranges.some(
+          (range) => Math.abs(range.end - first.start) <= 0.05,
+        );
+
+        if (
+          anomalySegments.length >= MIN_ANOMALY_SEGMENTS ||
+          (hasStrongAnomaly && anomalyDuration >= MIN_STRONG_ANOMALY_SECONDS) ||
+          (abutsPreviousAnomaly && hasStrongAnomaly)
+        ) {
+          ranges.push({ start: first.start, end: last.end });
+        }
+      }
+
+      if (budgetExpired || isDeadlineExceeded()) {
+        hasUnprobedCandidates = true;
+        break;
+      }
     }
 
-    if (anomalySegments.length === 0) continue;
-
-    const first = anomalySegments[0];
-    const last = anomalySegments[anomalySegments.length - 1];
-    const anomalyDuration = last.end - first.start;
-    const abutsPreviousAnomaly = ranges.some(
-      (range) => Math.abs(range.end - first.start) <= 0.05,
-    );
-
-    if (
-      anomalySegments.length >= MIN_ANOMALY_SEGMENTS ||
-      (hasStrongAnomaly && anomalyDuration >= MIN_STRONG_ANOMALY_SECONDS) ||
-      (abutsPreviousAnomaly && hasStrongAnomaly)
-    ) {
-      ranges.push({ start: first.start, end: last.end });
+    return {
+      ranges: mergeSkipRanges(ranges),
+      hasUnprobedCandidates,
+    };
+  } finally {
+    if (budgetTimer !== undefined) {
+      clearTimeout(budgetTimer);
     }
   }
-
-  return {
-    ranges: mergeSkipRanges(ranges),
-    hasUnprobedCandidates,
-  };
 }
 
 async function buildSkipRangesFromPlaylistTextWithStatus(
@@ -2271,6 +2428,7 @@ interface ParsedRewriteSegment {
   originalSn: number;
   extinfLine: string;
   uriLine: string;
+  byteRangeLine: string | null;
   startsAfterDiscontinuity: boolean;
   activeKey: ActiveKeyTag | null;
   activeMapLine: string | null;
@@ -2394,12 +2552,14 @@ export function stripSkipRangesFromPlaylistText(
   let seenFirstSegmentOrSegmentTag = false;
   let pendingDuration: number | null = null;
   let pendingExtinfLine: string | null = null;
+  let pendingByteRangeLine: string | null = null;
   let pendingDiscontinuity = false;
   let pendingSegmentTags: string[] = [];
   let currentKey: ActiveKeyTag | null = null;
   let currentMapLine: string | null = null;
   const headerLines: string[] = [];
   const parsedSegments: ParsedRewriteSegment[] = [];
+  const nextByteRangeOffsetByUri = new Map<string, number>();
 
   for (const line of lines) {
     if (line.startsWith("#")) {
@@ -2465,9 +2625,14 @@ export function stripSkipRangesFromPlaylistText(
         continue;
       }
 
+      if (line.startsWith("#EXT-X-BYTERANGE")) {
+        seenFirstSegmentOrSegmentTag = true;
+        pendingByteRangeLine = line;
+        continue;
+      }
+
       if (
         line.startsWith("#EXT-X-PROGRAM-DATE-TIME") ||
-        line.startsWith("#EXT-X-BYTERANGE") ||
         line.startsWith("#EXT-X-BITRATE")
       ) {
         seenFirstSegmentOrSegmentTag = true;
@@ -2499,6 +2664,20 @@ export function stripSkipRangesFromPlaylistText(
       }
       const stripped = duration > 0 && overlap > Math.min(0.2, duration * 0.5);
 
+      let byteRangeLine: string | null = null;
+      if (pendingByteRangeLine !== null) {
+        const resolvedUri = resolveSegmentUrl(line, options.playlistUrl);
+        const resolvedByteRange = resolveByteRangeTag(
+          pendingByteRangeLine,
+          resolvedUri,
+          nextByteRangeOffsetByUri,
+        );
+        if (!resolvedByteRange) {
+          return unchanged;
+        }
+        byteRangeLine = `#EXT-X-BYTERANGE:${resolvedByteRange.length}@${resolvedByteRange.offset}`;
+      }
+
       parsedSegments.push({
         start,
         end,
@@ -2506,6 +2685,7 @@ export function stripSkipRangesFromPlaylistText(
         originalSn: mediaSequence + segmentIndex,
         extinfLine: pendingExtinfLine,
         uriLine: line,
+        byteRangeLine,
         startsAfterDiscontinuity: pendingDiscontinuity,
         activeKey: currentKey,
         activeMapLine: currentMapLine,
@@ -2516,6 +2696,7 @@ export function stripSkipRangesFromPlaylistText(
       segmentIndex += 1;
       pendingDuration = null;
       pendingExtinfLine = null;
+      pendingByteRangeLine = null;
       pendingDiscontinuity = false;
       pendingSegmentTags = [];
     }
@@ -2609,6 +2790,9 @@ export function stripSkipRangesFromPlaylistText(
 
     if (segment.segmentTags.length > 0) {
       outputLines.push(...segment.segmentTags);
+    }
+    if (segment.byteRangeLine) {
+      outputLines.push(segment.byteRangeLine);
     }
     outputLines.push(segment.extinfLine);
     outputLines.push(segment.uriLine);

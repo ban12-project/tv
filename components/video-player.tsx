@@ -248,9 +248,12 @@ export default function VideoPlayer({
   const reportedStrippedRangeKeysRef = React.useRef<Set<string>>(new Set());
   const hasUnprobedCandidatesRef = React.useRef<boolean>(true);
   const hlsSessionAutoSkipRef = React.useRef<boolean | null>(null);
+  const hlsPlaylistReadyRef = React.useRef<boolean>(false);
+  const pendingOriginalRestoreRef = React.useRef<number | null>(null);
   const useNativeRef = React.useRef<boolean>(false);
   const resumeOverrideRef = React.useRef<{
     time: number;
+    originalTime: number;
     shouldPlay: boolean;
   } | null>(null);
   const adMuteGuardActiveRef = React.useRef<boolean>(false);
@@ -454,14 +457,39 @@ export default function VideoPlayer({
     playbackProfile,
   }));
 
+  const getPersistedOriginalTimelineMetrics = React.useCallback(
+    (rawTime: number, rawDuration: number) => {
+      const strippedRanges = strippedRangesRef.current;
+      if (strippedRanges.length === 0) {
+        return { time: rawTime, duration: rawDuration };
+      }
+
+      const strippedTotalDuration = strippedRanges.reduce(
+        (sum, range) => sum + range.duration,
+        0,
+      );
+      const time = mapStrippedTimeToOriginalTime(rawTime, strippedRanges);
+      const duration =
+        Number.isFinite(rawDuration) && rawDuration > 0
+          ? rawDuration + strippedTotalDuration
+          : rawDuration;
+      return { time, duration };
+    },
+    [],
+  );
+
   const saveProgress = React.useEffectEvent(() => {
     const video = videoRef.current;
     if (!video || !onProgressSync) return;
 
     try {
-      const time = video.currentTime;
-      const duration = video.duration;
-      if (!Number.isNaN(time) && !Number.isNaN(duration)) {
+      const rawTime = video.currentTime;
+      const rawDuration = video.duration;
+      if (!Number.isNaN(rawTime) && !Number.isNaN(rawDuration)) {
+        const { time, duration } = getPersistedOriginalTimelineMetrics(
+          rawTime,
+          rawDuration,
+        );
         onProgressSync(time, duration, false);
       }
     } catch (err) {
@@ -681,6 +709,27 @@ export default function VideoPlayer({
     },
   );
 
+  const applyOriginalProgressToVideo = React.useEffectEvent(
+    (originalProgress: number) => {
+      const video = videoRef.current;
+      if (!video || isRemotePlaybackActive(video)) return;
+
+      const activeTimelineProgress =
+        strippedRangesRef.current.length > 0
+          ? mapOriginalTimeToStrippedTime(
+              originalProgress,
+              strippedRangesRef.current,
+            )
+          : originalProgress;
+      const targetProgress =
+        Number.isFinite(video.duration) && video.duration > 1
+          ? Math.min(activeTimelineProgress, video.duration - 1)
+          : activeTimelineProgress;
+      video.currentTime = targetProgress;
+      performSkip();
+    },
+  );
+
   const handleSeeking = React.useEffectEvent(() => {
     const video = videoRef.current;
     // If this seek was triggered by our auto-skip, don't block
@@ -847,6 +896,13 @@ export default function VideoPlayer({
         : defaultAutoplayRequested;
     const startingProgress =
       resumeOverride !== null ? resumeOverride.time : defaultStartingProgress;
+    const startingOriginalProgress =
+      resumeOverride !== null
+        ? resumeOverride.originalTime
+        : defaultStartingProgress;
+    const initialPositionNeedsStripMapping =
+      resumeOverride === null && defaultStartingProgress > 0;
+    let mappedInitialPositionApplied = false;
     // Native HLS provides a receiver-accessible URL without a MediaSource
     // handoff, and keeps Safari in charge of background AirPlay playback.
     // Restrict native HLS to WebKit AirPlay environments (or browsers without
@@ -870,6 +926,7 @@ export default function VideoPlayer({
     let nativeSkipRefreshInterval: ReturnType<typeof setInterval> | undefined;
     let hlsSkipRefreshInterval: ReturnType<typeof setInterval> | undefined;
     let nativeLoadedMetadataListener: (() => void) | undefined;
+    let deferredMetadataRestoreListener: (() => void) | undefined;
     let latestSkipRangeRequestId = 0;
     let latestPlaylistText: string | undefined;
     let latestPlaylistUrl: string | undefined;
@@ -877,6 +934,7 @@ export default function VideoPlayer({
     let previousTimelineStart: number | undefined;
     let pLoaderProcessedMediaPlaylist = false;
     const manifestParseController = new AbortController();
+    hlsPlaylistReadyRef.current = false;
     skipRangesRef.current = [];
     strippedRangesRef.current = [];
     reportedStrippedRangeKeysRef.current.clear();
@@ -1246,13 +1304,68 @@ export default function VideoPlayer({
         return;
       }
 
+      const flushPendingOrInitialOriginalProgress = () => {
+        const pendingOriginal =
+          pendingOriginalRestoreRef.current ??
+          (initialPositionNeedsStripMapping && !mappedInitialPositionApplied
+            ? initialTime
+            : null);
+        if (pendingOriginal === null || pendingOriginal <= 0) return;
+
+        pendingOriginalRestoreRef.current = null;
+        mappedInitialPositionApplied = true;
+        const mappedStartTime =
+          strippedRangesRef.current.length > 0
+            ? mapOriginalTimeToStrippedTime(
+                pendingOriginal,
+                strippedRangesRef.current,
+              )
+            : pendingOriginal;
+        if (hls) {
+          hls.config.startPosition = mappedStartTime;
+          if (hls.loadingEnabled) {
+            hls.startLoad(mappedStartTime);
+          }
+        }
+        if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
+          applyOriginalProgressToVideo(pendingOriginal);
+        } else {
+          if (deferredMetadataRestoreListener) {
+            video.removeEventListener(
+              "loadedmetadata",
+              deferredMetadataRestoreListener,
+            );
+          }
+          deferredMetadataRestoreListener = () => {
+            deferredMetadataRestoreListener = undefined;
+            applyOriginalProgressToVideo(pendingOriginal);
+          };
+          video.addEventListener(
+            "loadedmetadata",
+            deferredMetadataRestoreListener,
+            { once: true },
+          );
+        }
+      };
+
       const adFilteringPlaylistLoader = createAdFilteringPlaylistLoader(
         Hls.DefaultConfig.loader,
         {
           isAutoSkipEnabled: () =>
             isAutoSkipEnabled() && !isRemotePlaybackActive(video),
-          getPlaybackTime: () =>
-            video.currentTime > 0 ? video.currentTime : initialTime,
+          getPlaybackTime: () => {
+            if (video.currentTime > 0) {
+              return strippedRangesRef.current.length > 0
+                ? mapStrippedTimeToOriginalTime(
+                    video.currentTime,
+                    strippedRangesRef.current,
+                  )
+                : video.currentTime;
+            }
+            return (
+              pendingOriginalRestoreRef.current ?? startingOriginalProgress
+            );
+          },
           onOriginalPlaylistLoaded: (rawText, url) => {
             latestPlaylistText = rawText;
             latestPlaylistUrl = url;
@@ -1261,6 +1374,7 @@ export default function VideoPlayer({
           },
           onPlaylistProcessed: (result: PlaylistRewriteResult, url: string) => {
             pLoaderProcessedMediaPlaylist = true;
+            hlsPlaylistReadyRef.current = true;
             latestPlaylistUrl = url;
             latestPlaylistUrlRef.current = url;
             strippedRangesRef.current = result.strippedRanges;
@@ -1276,6 +1390,7 @@ export default function VideoPlayer({
             }
             skipRangesRef.current = result.remainingRawRanges;
             refreshMappedSkipRanges();
+            flushPendingOrInitialOriginalProgress();
           },
         },
       );
@@ -1348,6 +1463,8 @@ export default function VideoPlayer({
 
       hls.on(Hls.Events.LEVEL_LOADED, (_event, data) => {
         resetRecoveryAttempts();
+        hlsPlaylistReadyRef.current = true;
+        flushPendingOrInitialOriginalProgress();
 
         const timelineStart = data.details.fragmentStart;
         if (!latestPlaylistText || strippedRangesRef.current.length === 0) {
@@ -1597,6 +1714,14 @@ export default function VideoPlayer({
           nativeLoadedMetadataListener,
         );
       }
+      if (deferredMetadataRestoreListener) {
+        video.removeEventListener(
+          "loadedmetadata",
+          deferredMetadataRestoreListener,
+        );
+      }
+      pendingOriginalRestoreRef.current = null;
+      hlsPlaylistReadyRef.current = false;
       cancelSkipWatch();
       releaseAdMuteGuard(video);
       pendingInternalMuteEventsRef.current = 0;
@@ -1647,11 +1772,13 @@ export default function VideoPlayer({
 
     if (!autoSkip) {
       if (strippedRangesRef.current.length > 0) {
+        const originalTime = mapStrippedTimeToOriginalTime(
+          currentTime,
+          strippedRangesRef.current,
+        );
         resumeOverrideRef.current = {
-          time: mapStrippedTimeToOriginalTime(
-            currentTime,
-            strippedRangesRef.current,
-          ),
+          time: originalTime,
+          originalTime,
           shouldPlay: !video.paused,
         };
         setRetryNonce((nonce) => nonce + 1);
@@ -1692,6 +1819,7 @@ export default function VideoPlayer({
           : currentTime;
       resumeOverrideRef.current = {
         time: targetTime,
+        originalTime: currentTime,
         shouldPlay: !video.paused,
       };
       setRetryNonce((nonce) => nonce + 1);
@@ -1705,6 +1833,7 @@ export default function VideoPlayer({
     const video = videoRef.current;
     if (initialProgress <= 0) {
       restoredProgressKeyRef.current = null;
+      pendingOriginalRestoreRef.current = null;
       return;
     }
     if (!video) return;
@@ -1712,13 +1841,7 @@ export default function VideoPlayer({
     if (restoredProgressKeyRef.current === restoreKey) return;
 
     const restorePlaybackPosition = () => {
-      if (isRemotePlaybackActive(video)) return;
-      const targetProgress =
-        Number.isFinite(video.duration) && video.duration > 1
-          ? Math.min(initialProgress, video.duration - 1)
-          : initialProgress;
-      video.currentTime = targetProgress;
-      performSkip();
+      applyOriginalProgressToVideo(initialProgress);
     };
 
     restoredProgressKeyRef.current = restoreKey;
@@ -1727,6 +1850,19 @@ export default function VideoPlayer({
         time: formatTime(initialProgress),
       }),
     );
+
+    if (
+      !useNativeRef.current &&
+      isAutoSkipEnabled() &&
+      !hlsPlaylistReadyRef.current
+    ) {
+      pendingOriginalRestoreRef.current = initialProgress;
+      return () => {
+        if (pendingOriginalRestoreRef.current === initialProgress) {
+          pendingOriginalRestoreRef.current = null;
+        }
+      };
+    }
 
     if (video.readyState >= HTMLMediaElement.HAVE_METADATA) {
       restorePlaybackPosition();
@@ -1890,9 +2026,13 @@ export default function VideoPlayer({
     const beaconProgress = () => {
       const video = videoRef.current;
       if (!video || !onProgressSync) return;
-      const time = video.currentTime;
-      const duration = video.duration;
-      if (!Number.isNaN(time) && !Number.isNaN(duration)) {
+      const rawTime = video.currentTime;
+      const rawDuration = video.duration;
+      if (!Number.isNaN(rawTime) && !Number.isNaN(rawDuration)) {
+        const { time, duration } = getPersistedOriginalTimelineMetrics(
+          rawTime,
+          rawDuration,
+        );
         onProgressSync(time, duration, true);
       }
     };
@@ -1968,7 +2108,7 @@ export default function VideoPlayer({
       window.removeEventListener("pagehide", handlePageHide);
       releaseWakeLock();
     };
-  }, [onProgressSync]);
+  }, [onProgressSync, getPersistedOriginalTimelineMetrics]);
 
   return (
     <div
