@@ -48,15 +48,56 @@ export function HomeSearch({
   } = useVideoSearch(300, initialQuery, initialResults, syncSearchUrl);
 
   const inputRef = React.useRef<HTMLInputElement>(null);
+  const lastDispatchedQueryRef = React.useRef(initialQuery);
   const [brandLead, ...brandRest] = dictionary["brand-name"].split(" ");
   const brandTail = brandRest.join(" ");
 
   React.useEffect(() => {
-    inputRef.current?.focus();
+    lastDispatchedQueryRef.current = query;
+  }, [query]);
+
+  const reconcileDomInputValue = React.useEffectEvent(
+    (input: HTMLInputElement) => {
+      const domValue = input.value;
+      if (domValue === lastDispatchedQueryRef.current) return;
+      lastDispatchedQueryRef.current = domValue;
+      // Re-assign via the property setter so React's internal _valueTracker
+      // stays synchronized when React dropped a native input event.
+      input.value = domValue;
+      onQueryChange(domValue);
+    },
+  );
+
+  React.useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+
+    input.focus();
+    if (input.value) {
+      reconcileDomInputValue(input);
+    }
+
+    const handleNativeInput = (event: Event) => {
+      if (event instanceof InputEvent && event.isComposing) {
+        return;
+      }
+      queueMicrotask(() => {
+        if (inputRef.current) {
+          reconcileDomInputValue(inputRef.current);
+        }
+      });
+    };
+
+    input.addEventListener("input", handleNativeInput);
+    return () => {
+      input.removeEventListener("input", handleNativeInput);
+    };
   }, []);
 
   const handleQueryChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    onQueryChange(e.target.value);
+    const nextValue = e.target.value;
+    lastDispatchedQueryRef.current = nextValue;
+    onQueryChange(nextValue);
   };
 
   const hasResults = results.length > 0;
