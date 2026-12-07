@@ -22,7 +22,7 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 
 To ensure correct API usage, please refer to these specific versions:
 
-- **Next.js**: `16.4.4` (React 19, App Router)
+- **Next.js**: `16.5.0` (React 19, App Router)
 - **React**: `19.3.1`
 - **Better Auth**: `^1.4.7` (with `@better-auth/passkey`)
 - **Drizzle ORM**: `^0.45.1` (with `drizzle-kit ^0.31.8`)
