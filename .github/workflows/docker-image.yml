@@ -63,10 +63,9 @@ jobs:
       - name: Trigger OpenShip redeploy
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
-          OPENSHIP_URL: ${{ vars.OPENSHIP_URL }}
           WEBHOOK_URL: ${{ secrets.OPENSHIP_DEPLOY_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.OPENSHIP_DEPLOY_WEBHOOK_SECRET }}
         run: |
           curl --fail --silent --show-error --output /dev/null --request POST \
             --header "Authorization: Bearer ${WEBHOOK_SECRET}" \
-            "${OPENSHIP_URL}/${WEBHOOK_URL#https://*/}"
+            "${WEBHOOK_URL}"
