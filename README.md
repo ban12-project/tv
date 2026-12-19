@@ -23,7 +23,7 @@ Deploy your own instance of ECheng TV to your favorite platform.
 
 ## Development
 
-Use Node.js **26.13.0 LTS** (pinned in `.node-version`) and pnpm **11.0.9**.
+Use Node.js **26.15.1 LTS** (pinned in `.node-version`) and pnpm **11.0.9**.
 With fnm, run `fnm install` and `fnm use` in this checkout. Install pnpm
 explicitly (`npm install --global pnpm@11.0.9`); Node 26 does not bundle Corepack.
 CI reads `.node-version`; update the Docker image version alongside it.
