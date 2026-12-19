@@ -66,6 +66,11 @@ jobs:
           WEBHOOK_URL: ${{ secrets.OPENSHIP_DEPLOY_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.OPENSHIP_DEPLOY_WEBHOOK_SECRET }}
         run: |
+          # Preserve the private webhook path while migrating the legacy hostname.
+          if [[ "$WEBHOOK_URL" == https://dokploy.ban12.com/* ]]; then
+            WEBHOOK_URL="https://openship.ban12.com/${WEBHOOK_URL#https://dokploy.ban12.com/}"
+            echo "::add-mask::$WEBHOOK_URL"
+          fi
           curl --fail-with-body --silent --show-error --request POST \
             --header "Authorization: Bearer ${WEBHOOK_SECRET}" \
             "${WEBHOOK_URL}"
