@@ -63,14 +63,10 @@ jobs:
       - name: Trigger OpenShip redeploy
         if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main'
         env:
+          OPENSHIP_URL: ${{ vars.OPENSHIP_URL }}
           WEBHOOK_URL: ${{ secrets.OPENSHIP_DEPLOY_WEBHOOK_URL }}
           WEBHOOK_SECRET: ${{ secrets.OPENSHIP_DEPLOY_WEBHOOK_SECRET }}
         run: |
-          # Preserve the private webhook path while migrating the legacy hostname.
-          if [[ "$WEBHOOK_URL" == https://dokploy.ban12.com/* ]]; then
-            WEBHOOK_URL="https://openship.ban12.com/${WEBHOOK_URL#https://dokploy.ban12.com/}"
-            echo "::add-mask::$WEBHOOK_URL"
-          fi
-          curl --fail-with-body --silent --show-error --request POST \
+          curl --fail --silent --show-error --output /dev/null --request POST \
             --header "Authorization: Bearer ${WEBHOOK_SECRET}" \
-            "${WEBHOOK_URL}"
+            "${OPENSHIP_URL}/${WEBHOOK_URL#https://*/}"
