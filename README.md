@@ -23,9 +23,9 @@ Deploy your own instance of ECheng TV to your favorite platform.
 
 ## Development
 
-Use Node.js **26.15.1 LTS** (pinned in `.node-version`) and pnpm **11.0.9**.
+Use Node.js **26.15.1 LTS** (pinned in `.node-version`) and pnpm **12.30.1**.
 With fnm, run `fnm install` and `fnm use` in this checkout. Install pnpm
-explicitly (`npm install --global pnpm@11.0.9`); Node 26 does not bundle Corepack.
+explicitly (`npm install --global pnpm@12.30.1`); Node 26 does not bundle Corepack.
 CI reads `.node-version`; update the Docker image version alongside it.
 
 
@@ -203,10 +203,3 @@ Snapshots can be reproduced with `E2E_BUILD=1 pnpm exec next analyze --output
 same directory. Docker verification requires Docker, which was not installed
 in the migration environment. External Douban configuration also needs repair
 (the configured endpoint did not resolve during development checks).
-
-The existing local native pnpm launcher reported
-`ERR_PNPM_PNPM_ENGINE_IDENTITY_UNVERIFIABLE`. The migration and frozen-lockfile
-verification used `npm exec --yes --package=pnpm@11.0.9 -- pnpm install
---frozen-lockfile` successfully, without disabling integrity checks or changing
-the global launcher. The Dockerfile installs this same explicit pnpm version
-from `packageManager` rather than relying on Corepack.
