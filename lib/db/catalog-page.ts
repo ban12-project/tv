@@ -16,7 +16,6 @@ export function normalizeCatalogPage(
   videos: readonly CatalogVideo[],
   nextPage?: number,
 ) {
-  if (!videos.length) return [];
   if (
     !/^[\w-]+$/.test(sourceId) ||
     (nextPage !== undefined &&

@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { createOpenAI } from "@ai-sdk/openai";
 import { parseEpisodes } from "../adapters/util";
 import { runDiscovery } from "./agent";
-import { extract } from "./catalog";
+import { extract, recheckEndpoints } from "./catalog";
 import {
   createReader,
   ProbeError,
@@ -171,7 +171,20 @@ test("signed playlist parameters survive the actual player parser and relative v
   assert.doesNotMatch(JSON.stringify(report), /secret|Sample|cdn\.fixture/);
 });
 
-test("category, title and tags quarantine sources before any media request", async () => {
+test("recheck accepts only a bounded set of published, parameter-free HTTPS endpoints", () => {
+  const results = [{ url, score: 100, origin: "ignored", eligible: true }];
+  assert.deepEqual(recheckEndpoints({ results }), [url]);
+  for (const value of [
+    [],
+    Array(81).fill(results[0]),
+    [{ url: catalog }],
+    [{ url: `${url}?token=secret` }],
+    [{ url: "https://127.0.0.1/api.php/provide/vod/" }],
+  ])
+    assert.throws(() => recheckEndpoints({ results: value }));
+});
+
+test("category, title and tags exclude unsafe rows before any media request", async () => {
   for (const [category, name, tag, expected] of [
     ["成人影片", "Sample", "", "detected"],
     ["电影", "成 人 专 区", "", "detected"],
@@ -194,7 +207,7 @@ test("category, title and tags quarantine sources before any media request", asy
   }
 });
 
-test("middle page expands measured richness and is checked for adult signals", async () => {
+test("a flagged middle-page item does not disqualify the normal first page", async () => {
   const result = await probe(candidate, async (address, kind) => {
     if (kind !== "api") return read(address, kind);
     const middle = new URL(address).searchParams.get("pg") === "51";
@@ -209,25 +222,96 @@ test("middle page expands measured richness and is checked for adult signals", a
               vod_name: "Second",
               vod_year: 2020,
               type_name: "成人片",
+              vod_play_url: "Main$https://excluded.fixture.org/skipped.m3u8",
             },
           ]
         : [video],
     });
   });
   assert.equal(result.error, null);
-  assert.equal(result.catalog.sampled, 2);
-  assert.equal(result.catalog.uniqueTitles, 2);
-  assert.equal(result.catalog.years, 2);
+  assert.equal(result.catalog.reviewed, 2);
+  assert.equal(result.catalog.excluded, 1);
+  assert.equal(result.catalog.sampled, 1);
+  assert.equal(result.catalog.uniqueTitles, 1);
+  assert.equal(result.catalog.years, 1);
   assert.equal(result.content.risk, "detected");
-  assert.equal(result.playback.attempted, 0);
+  assert.equal(result.playback.attempted, 1);
+  assert.equal(result.eligible, true);
+});
+
+test("mixed sources retain only ordinary categories, ignoring excluded streams and mismatched IDs", async () => {
+  const opened: string[] = [];
+  const result = await probe(candidate, async (address, kind) => {
+    if (kind !== "api") {
+      opened.push(address);
+      return read(address, kind);
+    }
+    const listing = address.includes("ac=list");
+    const hidden = {
+      ...video,
+      vod_play_url: "Main$https://excluded.fixture.org/skip.m3u8",
+    };
+    return data(address, {
+      ...detail,
+      class: listing
+        ? [
+            { type_id: 1, type_name: "电影" },
+            { type_id: "2", type_name: "伦理片" },
+            { type_id: 3, type_name: "剧情片", type_pid: 2 },
+            { type_id: 4, type_name: "其他" },
+          ]
+        : undefined,
+      list: [
+        { ...video, type_id: 1 },
+        { ...hidden, vod_id: 2, type_id: 2 },
+        { ...hidden, vod_id: 3, type_id: "3" },
+        { ...hidden, vod_id: 4, type_id: 4, type_name: "其他" },
+        { ...hidden, vod_id: 5, type_id: 1, vod_tag: "R-18" },
+        {
+          ...hidden,
+          vod_id: 6,
+          type_id: 1,
+          vod_name: listing ? "成人专区" : "Renamed",
+        },
+        { ...hidden, vod_id: 7, type_id: 2, vod_play_url: null },
+      ],
+    });
+  });
+  assert.equal(result.error, null);
+  assert.equal(result.content.risk, "detected");
+  assert.equal(result.catalog.excludedCategories, 3);
+  assert.equal(result.catalog.excluded, 6);
+  assert.equal(result.catalog.reviewed, 7);
+  assert.equal(result.catalog.sampled, 1);
+  assert.equal(result.catalog.hlsTitles, 1);
+  assert.equal(result.catalog.categories, 1);
+  assert.equal(result.eligible, true);
+  assert.equal(result.playback.attempted, 1);
+  assert.ok(
+    opened.length > 0 &&
+      opened.every((u) => new URL(u).hostname === "cdn.fixture.org"),
+  );
+  assert.doesNotMatch(
+    JSON.stringify(result),
+    /Renamed|fixture.org\/skip|secret/,
+  );
 });
 
 test("invalid, partial, incompatible or CORS-blocked catalogs cannot be selected", async () => {
-  for (const mode of ["html", "empty", "partial", "malformed", "cors"]) {
+  for (const mode of [
+    "html",
+    "empty",
+    "partial",
+    "unmapped",
+    "malformed",
+    "cors",
+  ]) {
     const report = await probe(candidate, async (address, kind) => {
       if (kind !== "api")
         return { ...(await read(address, kind)), cors: mode !== "cors" };
       if (mode === "partial" && address.includes("ac=list")) throw new Error();
+      if (mode === "unmapped")
+        return data(address, { ...detail, list: [{ ...video, type_id: 1 }] });
       if (mode === "malformed")
         return data(address, {
           ...detail,
@@ -237,7 +321,11 @@ test("invalid, partial, incompatible or CORS-blocked catalogs cannot be selected
       return data(address, mode === "html" ? "<html>" : detail);
     });
     assert.equal(report.eligible, false, mode);
-    if (mode === "partial") assert.equal(report.content.risk, "unknown");
+    if (mode === "partial" || mode === "unmapped") {
+      assert.equal(report.content.risk, "unknown");
+      assert.equal(report.error, null);
+      assert.equal(report.playback.attempted, 0);
+    }
     if (mode === "cors") {
       assert.equal(report.error, null);
       assert.equal(report.playback.successful, 1);

@@ -108,7 +108,8 @@ const limits = {
   github: 1024 * 1024,
   catalog: 1024 * 1024,
   api: 1536 * 1024,
-  playlist: 256 * 1024,
+  // Long VOD manifests can exceed 256 KiB when every segment URL is signed.
+  playlist: 1024 * 1024,
   media: 64 * 1024,
 };
 type Resource = Exclude<keyof typeof limits, "dns">;
