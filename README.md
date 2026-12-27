@@ -68,7 +68,7 @@ CI reads `.node-version`; update the Docker image version alongside it.
    **Search indexing:**
    - Set `HOST_URL` or `NEXT_PUBLIC_HOST_URL` to the public origin for canonical URLs and localized sitemap entries.
    - The running server checks the access mode for `/robots.txt` and `/sitemap.xml`. Private mode disallows crawling and returns an empty sitemap.
-   - Public mode lists both home pages and each available episode of the 20 most recent recommendations. Without a database, it uses the first 20 titles from each configured CMS feed. Neither mode uses watch history.
+   - Before the first catalog sync, public mode lists both home pages and each available episode of the 20 most recent recommendations. Without a database, it uses the first 20 titles from each configured CMS feed. Neither mode uses watch history.
    - The home page links to the first episode of up to 20 catalog titles. Each series links to its episodes. Search results with a nonempty `q` are marked `noindex, follow`.
    - After changing access mode, verify both endpoints on the public domain before submitting the sitemap.
 
@@ -97,6 +97,18 @@ pnpm build
 
 ### Deploy
 You can host this application on any platform that supports Next.js, including Vercel, Netlify, and Docker.
+
+### Incremental episode discovery
+
+Use this feature only on a public deployment with a database. The app continues to serve the original sitemap without a scheduled job. Private mode returns no sitemap entries, verification key or sync endpoint.
+
+1. Apply the catalog schema using the database workflow appropriate for the installation. For a database managed by migrations, run `pnpm db:check` and `pnpm db:migrate` with the target configuration. Migration 0015 records the existing feedback table idempotently and 0016 adds the episode and cursor tables. On a database managed with `db:push`, review the schema diff before applying it.
+2. Set the public HTTPS origin in `HOST_URL` and set `ACCESS_MODE=public`. Configure `CATALOG_SYNC_SECRET` on the server with a new random value of at least 32 characters. Do not reuse a public verification key.
+3. The job adds the latest 20 recommendations and retains prior discoveries. To expand beyond those recommendations, put approved CMS source IDs in `CATALOG_SOURCE_IDS`, separated by commas. Each run refreshes page one and processes at most one older page per selected source (20 titles per page), with up to three sources running concurrently. Removing an ID from the setting stops backfill. Previously published entries remain until retired. Removing the source or observing fewer valid episodes on a refreshed title retires the affected entries. Missing or empty feeds do not delete titles.
+4. To notify Bing, set a distinct `INDEXNOW_KEY` on the production server (8–128 letters, digits or hyphens). This value is public at `/indexnow-key.txt`. Verify the endpoint on the canonical host. The job sends up to 500 pending episode paths in both languages per run. HTTP 200 or 202 acknowledges a batch. Changed entries with newer revisions and failed batches stay queued. HTTP 202 can still require ownership verification.
+5. Set the repository secret `CATALOG_SYNC_SECRET` to the same private value as the server and the repository variable `CATALOG_SYNC_ORIGIN` to the HTTPS origin without a trailing slash. The **Sync public catalog** workflow runs hourly at minute 17 or manually on main. An external scheduler may instead POST to `/api/catalog/sync` with the secret in the Bearer authorization header. Avoid overlapping jobs. Inspect non-2xx responses for failed feeds or a pending delivery retry.
+
+After the first successful import, the submitted `/sitemap.xml` becomes a sitemap index. It links to `?part=home` and stable numeric parts of 10,000 episode IDs (up to 20,000 localized URLs per file). The database stores the episode path, title, source and revision data. It stores neither stream URLs nor visitor history. Only changed episodes update their timestamp and the corresponding shard's last modification time. No separate search console submission is necessary for each shard.
 
 ### Docker deployment
 Build the standalone image with public variables for the client bundle:

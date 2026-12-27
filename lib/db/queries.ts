@@ -5,6 +5,7 @@ import { getDb } from "./client";
 import {
   allowList,
   apiSource,
+  catalogEpisode,
   embeddings,
   episodeMetadataCache,
   passkey,
@@ -41,7 +42,34 @@ export async function updateApiSourceQuery(
 }
 
 export async function deleteApiSourceQuery(id: string) {
-  return await getDb().delete(apiSource).where(eq(apiSource.id, id));
+  const db = getDb();
+  const remove = db.delete(apiSource).where(eq(apiSource.id, id));
+  // Source administration also runs on installations awaiting the catalog migration.
+  const [schema] = await db
+    .select({
+      installed: sql<boolean>`to_regclass('public_catalog_episode') is not null`,
+    })
+    .from(apiSource)
+    .where(eq(apiSource.id, id));
+  if (!schema?.installed) return remove;
+  const [, , result] = await db.batch([
+    db
+      .select({ id: apiSource.id })
+      .from(apiSource)
+      .where(eq(apiSource.id, id))
+      .for("update"),
+    db
+      .update(catalogEpisode)
+      .set({
+        active: false,
+        pending: true,
+        revision: sql`${catalogEpisode.revision} + 1`,
+        updatedAt: sql`statement_timestamp()`,
+      })
+      .where(and(eq(catalogEpisode.sourceId, id), catalogEpisode.active)),
+    remove,
+  ]);
+  return result;
 }
 
 // -- Recommendation Queries --
