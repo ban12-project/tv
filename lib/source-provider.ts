@@ -18,7 +18,12 @@ export class MultiSourceProvider implements VideoSourceAdapter {
     return sources.map((source) => ({
       id: source.id,
       name: source.name,
-      adapter: new MacCMSAdapter(source.url, source.id, source.name),
+      adapter: new MacCMSAdapter(
+        source.url,
+        source.id,
+        source.name,
+        source.sourceRank,
+      ),
     }));
   }
 
@@ -36,7 +41,12 @@ export class MultiSourceProvider implements VideoSourceAdapter {
     const sources = await getApiSources();
     const source = sources.find((s) => s.id === sourceId);
     if (!source) return null;
-    return new MacCMSAdapter(source.url, source.id, source.name);
+    return new MacCMSAdapter(
+      source.url,
+      source.id,
+      source.name,
+      source.sourceRank,
+    );
   }
 
   async getDetails(id: string, sourceId?: string): Promise<Video | null> {
@@ -75,6 +85,7 @@ export class MultiSourceProvider implements VideoSourceAdapter {
    */
   private async *mergeGenerators<T>(
     generators: AsyncGenerator<T>[],
+    stop: () => boolean,
   ): AsyncGenerator<T> {
     const nextPromises = generators.map(async (g, index) => {
       try {
@@ -87,7 +98,7 @@ export class MultiSourceProvider implements VideoSourceAdapter {
 
     const activeIndices = new Set(generators.keys());
 
-    while (activeIndices.size > 0) {
+    while (activeIndices.size > 0 && !stop()) {
       const { result, index } = await Promise.race(
         Array.from(activeIndices).map((i) => nextPromises[i]),
       );
@@ -136,13 +147,24 @@ export class MultiSourceProvider implements VideoSourceAdapter {
   async *searchStream(
     query: string,
     page?: number,
+    pageFull?: () => boolean,
   ): AsyncGenerator<SearchResult> {
     const adapters = await this.ensureAdapters();
-
+    const controller = new AbortController();
+    // A full page of fast fallbacks must not lock out preferred feeds.
+    const pending = new Set(
+      adapters
+        .filter(({ adapter }) => adapter.sourceRank !== undefined)
+        .map(({ id }) => id),
+    );
     const generators = adapters.map(({ id, name, adapter }) => {
       const g = (async function* () {
         try {
-          for await (const result of adapter.searchStream(query, page)) {
+          for await (const result of adapter.searchStream(
+            query,
+            page,
+            controller.signal,
+          )) {
             yield {
               ...result,
               videos: result.videos.map((v) => ({
@@ -154,12 +176,21 @@ export class MultiSourceProvider implements VideoSourceAdapter {
           }
         } catch (e) {
           console.error(`Failed to stream search from source ${id}`, e);
+        } finally {
+          pending.delete(id);
         }
       })();
       return g;
     });
 
-    yield* this.mergeGenerators(generators);
+    try {
+      yield* this.mergeGenerators(
+        generators,
+        () => !pending.size && !!pageFull?.(),
+      );
+    } finally {
+      controller.abort();
+    }
   }
 
   async *findMatchesStream(
@@ -172,7 +203,9 @@ export class MultiSourceProvider implements VideoSourceAdapter {
       try {
         const res = await adapter.search(video.title);
         const matches = res.videos
-          .filter((v) => getVideoUniqueKey(v) === simpleKey)
+          .filter(
+            (v) => v.episodes?.length && getVideoUniqueKey(v) === simpleKey,
+          )
           .map((v) => ({
             sourceId: id,
             sourceName: name,

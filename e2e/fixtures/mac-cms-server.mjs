@@ -110,7 +110,8 @@ const server = createServer((request, response) => {
     return;
   }
 
-  if (url.pathname !== "/api.php/provide/vod/") {
+  const preferred = url.pathname === "/preferred";
+  if (!preferred && url.pathname !== "/api.php/provide/vod/") {
     response.writeHead(404);
     response.end("Not Found");
     return;
@@ -118,6 +119,23 @@ const server = createServer((request, response) => {
 
   const ids = url.searchParams.get("ids");
   const query = url.searchParams.get("wd")?.toLowerCase().trim();
+  if (preferred || query === "priority" || ids === "2001") {
+    const match = query === "priority" || ids === (preferred ? "2002" : "2001");
+    const list = match
+      ? [{ ...videos[0], vod_id: preferred ? 2002 : 2001, vod_name: "Priority" }]
+      : [];
+    if (!preferred && query === "priority") {
+      for (let i = 1; i <= 20; i++) {
+        list.push({ ...videos[0], vod_id: 3000 + i, vod_name: `Priority ${i}` });
+      }
+    }
+    const reply = () => json(response, {
+      code: 1, page: 1, pagecount: 1, limit: 21, total: list.length, list,
+    });
+    if (preferred && query === "priority") setTimeout(reply, 400);
+    else reply();
+    return;
+  }
   const list = videos.filter((video) => {
     if (ids) return ids.split(",").includes(String(video.vod_id));
     if (query) return video.vod_name.toLowerCase().includes(query);

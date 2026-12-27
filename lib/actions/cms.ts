@@ -10,6 +10,7 @@ import {
   updateApiSourceQuery,
 } from "@/lib/db/queries";
 import { hasCmsAdmin, hasDatabase, parseEnvCmsSources } from "@/lib/features";
+import { rankSources } from "@/lib/source-priority";
 
 type ActionState = {
   success: boolean;
@@ -19,10 +20,10 @@ type ActionState = {
 export async function getApiSources() {
   "use cache";
   cacheTag("api-sources");
-  if (!hasDatabase()) {
-    return parseEnvCmsSources();
-  }
-  return await getApiSourcesQuery();
+  const preferred = process.env.CMS_PREFERRED_SOURCE_IDS;
+  return hasDatabase()
+    ? rankSources(await getApiSourcesQuery(), preferred)
+    : rankSources(parseEnvCmsSources(), preferred);
 }
 
 const schema = z.object({

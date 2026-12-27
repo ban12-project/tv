@@ -1,41 +1,18 @@
 import * as React from "react";
 import { searchVideosStream } from "@/lib/actions/content";
 import type { Video } from "@/lib/adapters/types";
-import { getVideoUniqueKey } from "@/lib/adapters/util";
+import { mergeSearchResults, sortVideos } from "@/lib/source-priority";
 
 const EMPTY_INITIAL_RESULTS: Video[] = [];
 
-/**
- * Helper to calculate relevance score
- */
-function getRelevanceScore(video: Video, query: string) {
-  const title = video.title?.toLowerCase() || "";
-  const q = query.toLowerCase().trim();
-
-  if (title === q) return 100;
-  if (title.startsWith(q)) return 80;
-  if (title.includes(` ${q}`)) return 60; // Word boundary
-  if (title.includes(q)) return 40;
-  return 0;
-}
-
-/**
- * Re-sort based on relevance
- */
-function sortVideos(videos: Video[], query: string) {
-  return videos.toSorted((a, b) => {
-    const scoreA = getRelevanceScore(a, query);
-    const scoreB = getRelevanceScore(b, query);
-    if (scoreA !== scoreB) return scoreB - scoreA;
-    return (
-      Number.parseInt(b.year || "0", 10) - Number.parseInt(a.year || "0", 10)
-    );
-  });
-}
-
 function getResultsSignature(videos: Video[]) {
   return JSON.stringify(
-    videos.map((video) => [video.id, video.sourceId, video.uniqueKey]),
+    videos.map((video) => [
+      video.id,
+      video.sourceId,
+      video.uniqueKey,
+      video.sourceRank,
+    ]),
   );
 }
 
@@ -170,19 +147,9 @@ export function useVideoSearch(
             React.startTransition(() => {
               setResults((prev) => {
                 const base = currentFirstChunk ? [] : prev;
-                const existingKeys = new Set(
-                  base.map((v) => getVideoUniqueKey(v)),
-                );
-                const newUniqueVideos = chunk.videos.filter((v) => {
-                  const key = getVideoUniqueKey(v);
-                  if (existingKeys.has(key)) return false;
-                  existingKeys.add(key);
-                  return true;
-                });
-
-                const merged = [...base, ...newUniqueVideos];
-
-                return sortVideos(merged, debouncedSearchTerm);
+                const found = mergeSearchResults(new Map(), base);
+                mergeSearchResults(found, chunk.videos);
+                return sortVideos([...found.values()], debouncedSearchTerm);
               });
             });
           }

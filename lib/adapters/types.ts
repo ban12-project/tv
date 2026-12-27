@@ -49,6 +49,7 @@ export interface Video {
   id: string;
   sourceId: string; // ID of the API source
   sourceName: string; // Name of the API source
+  sourceRank?: number;
   uniqueKey: string; // Composite key for de-duplication
   title: string;
   type: "show" | "movie" | "tv";
