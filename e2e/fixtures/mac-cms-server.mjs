@@ -77,6 +77,39 @@ const server = createServer((request, response) => {
     return;
   }
 
+  // A separate, multi-page feed keeps the existing search fixture stable.
+  if (url.pathname === "/catalog") {
+    const page = Number(url.searchParams.get("pg"));
+    const limit = Number(url.searchParams.get("pagesize"));
+    if (
+      url.searchParams.get("ac") !== "detail" ||
+      limit !== 20 ||
+      !Number.isSafeInteger(page) ||
+      page < 1
+    ) {
+      json(response, { code: 0, list: [] });
+      return;
+    }
+    const total = 21;
+    const start = (page - 1) * limit;
+    const list = Array.from(
+      { length: Math.max(0, Math.min(limit, total - start)) },
+      (_, offset) => ({
+        ...videos[1],
+        vod_id: start + offset + 1,
+      }),
+    );
+    json(response, {
+      code: 1,
+      page: String(page),
+      pagecount: String(Math.ceil(total / limit)),
+      total,
+      limit,
+      list,
+    });
+    return;
+  }
+
   if (url.pathname !== "/api.php/provide/vod/") {
     response.writeHead(404);
     response.end("Not Found");

@@ -4,19 +4,24 @@ import type { SelectRecommendation } from "@/lib/db/schema";
 type Feed = { id: string; adapter: Pick<MacCMSAdapter, "getEpisodeCounts"> };
 type Selection = Pick<SelectRecommendation, "sourceId" | "videoId">;
 
-// An empty recommendation list must not fall back to uncurated CMS feeds.
-export async function episodeCatalog(
-  sources: Feed[],
-  recommendations?: Selection[],
-) {
+export function groupRecommendations(recommendations: Selection[]) {
   const selected = new Map<string, Set<string>>();
-  for (const { sourceId, videoId } of recommendations ?? []) {
+  for (const { sourceId, videoId } of recommendations) {
     if (!sourceId || !videoId || !/^[1-9]\d*$/.test(videoId)) continue;
     const ids = selected.get(sourceId) ?? new Set<string>();
     ids.add(videoId);
     selected.set(sourceId, ids);
   }
 
+  return selected;
+}
+
+// An empty recommendation list must not fall back to uncurated CMS feeds.
+export async function episodeCatalog(
+  sources: Feed[],
+  recommendations?: Selection[],
+) {
+  const selected = groupRecommendations(recommendations ?? []);
   const feeds = sources.filter(
     ({ id }) =>
       /^[\w-]+$/.test(id) &&

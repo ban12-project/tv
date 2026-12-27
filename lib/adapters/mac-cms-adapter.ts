@@ -23,6 +23,50 @@ interface MacCMSResponse {
   class?: MacCMSCategory[]; // Categories are often returned when ac=list
 }
 
+const CATALOG_PAGE_SIZE = 20;
+const MAX_EPISODES = 2000;
+
+function pageNumber(value: unknown) {
+  const n =
+    typeof value === "string" && /^[1-9]\d*$/.test(value)
+      ? Number(value)
+      : value;
+  return typeof n === "number" &&
+    Number.isInteger(n) &&
+    n > 0 &&
+    n <= 2_147_483_647
+    ? n
+    : null;
+}
+
+type CatalogItem = { id: string; title: string; count: number };
+
+function catalogItems(list: MacCMSVideo[], ids?: Set<string>): CatalogItem[] {
+  const items = new Map<string, CatalogItem>();
+  for (const item of list) {
+    if (typeof item?.vod_id !== "string" && !Number.isSafeInteger(item?.vod_id))
+      continue;
+    const id = String(item.vod_id);
+    if (!/^[1-9]\d{0,19}$/.test(id) || (ids && !ids.has(id))) continue;
+
+    const title = typeof item.vod_name === "string" && item.vod_name.trim();
+    const urls = item.vod_play_url;
+    if (!title || title.length > 500 || title.includes("\0")) continue;
+    if (typeof urls !== "string" || urls.length > 1_000_000) continue;
+
+    if (
+      !urls.includes("$$$") &&
+      urls.split("#", MAX_EPISODES + 1).length > MAX_EPISODES
+    )
+      continue;
+    const count = parseEpisodes(urls).length;
+    // Reject rather than truncate anomalous feeds: a truncated count could
+    // incorrectly withdraw existing episodes from the persistent catalog.
+    if (count > 0 && count <= MAX_EPISODES) items.set(id, { id, title, count });
+  }
+  return [...items.values()];
+}
+
 /**
  * Video Category Data
  */
@@ -181,19 +225,43 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       {
         ac: "detail",
         pg: "1",
-        pagesize: String(ids?.size ?? 20),
+        pagesize: String(ids?.size ?? CATALOG_PAGE_SIZE),
         ...(ids && { ids: [...ids].join(",") }),
       },
       AbortSignal.timeout(5000),
     );
 
-    return (response.list ?? []).slice(0, ids?.size ?? 20).flatMap((item) => {
-      const id = String(item.vod_id);
-      if (!/^[1-9]\d*$/.test(id) || (ids && !ids.has(id))) return [];
-      const count = parseEpisodes(item.vod_play_url).length;
-      const title = item.vod_name?.trim();
-      return count && title ? [{ id, title, count }] : [];
-    });
+    if (!Array.isArray(response?.list)) return [];
+    return catalogItems(
+      response.list.slice(0, ids?.size ?? CATALOG_PAGE_SIZE),
+      ids,
+    );
+  }
+
+  // A failed or mismatched page must not move the persisted cursor.
+  async getCatalogPage(page: number): Promise<{
+    items: CatalogItem[];
+    pageCount: number;
+  } | null> {
+    if (pageNumber(page) !== page) return null;
+    const response = await this.fetchAPI(
+      { ac: "detail", pg: String(page), pagesize: String(CATALOG_PAGE_SIZE) },
+      AbortSignal.timeout(5000),
+    );
+    const pageCount = pageNumber(response?.pagecount);
+    if (
+      !pageCount ||
+      pageCount < page ||
+      pageNumber(response.code) !== 1 ||
+      pageNumber(response.page) !== page ||
+      !Array.isArray(response.list) ||
+      response.list.length > CATALOG_PAGE_SIZE
+    ) {
+      return null;
+    }
+
+    const items = catalogItems(response.list);
+    return items.length ? { items, pageCount } : null;
   }
 
   /**

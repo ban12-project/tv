@@ -1,0 +1,28 @@
+name: Sync public catalog
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+
+permissions: {}
+concurrency:
+  group: public-catalog-sync
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main' && vars.CATALOG_SYNC_ORIGIN != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Refresh public titles and send pending IndexNow updates
+        env:
+          ORIGIN: ${{ vars.CATALOG_SYNC_ORIGIN }}
+          SYNC_SECRET: ${{ secrets.CATALOG_SYNC_SECRET }}
+        run: |
+          set -eu
+          [[ "$ORIGIN" =~ ^https://[a-zA-Z0-9.-]+$ ]]
+          test "${#SYNC_SECRET}" -ge 32
+          curl --silent --show-error --fail-with-body --max-time 240 \
+            --request POST --header "Authorization: Bearer ${SYNC_SECRET}" \
+            "${ORIGIN}/api/catalog/sync"
