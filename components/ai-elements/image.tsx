@@ -1,7 +1,7 @@
-import type { Experimental_GeneratedImage } from "ai";
+import type { GeneratedFile } from "ai";
 import { cn } from "@/lib/utils";
 
-export type ImageProps = Experimental_GeneratedImage & {
+export type ImageProps = GeneratedFile & {
   className?: string;
   alt?: string;
 };
@@ -9,6 +9,8 @@ export type ImageProps = Experimental_GeneratedImage & {
 export const Image = ({
   base64,
   uint8Array,
+  text,
+  providerMetadata,
   mediaType,
   ...props
 }: ImageProps) => (

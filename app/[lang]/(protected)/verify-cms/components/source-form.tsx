@@ -17,6 +17,7 @@ import {
 import { Input } from "@/components/ui/input";
 import type { Messages } from "@/get-dictionary";
 import { createApiSource } from "@/lib/actions/cms";
+import DiscoveryPanel from "./discovery-panel";
 
 const initialState = {
   success: false,
@@ -26,7 +27,9 @@ const initialState = {
 
 export default function SourceForm({
   dictionary,
+  existingUrls,
 }: {
+  existingUrls?: string[];
   dictionary: Messages["verify-cms"];
 }) {
   const formSchema = React.useMemo(
@@ -75,57 +78,72 @@ export default function SourceForm({
           : state.error || "";
 
   return (
-    <Form {...form}>
-      <form
-        action={dispatch}
-        className="flex flex-wrap gap-4 w-full items-end border p-4 rounded-lg bg-secondary border-border"
-      >
-        <FormField
-          control={form.control}
-          name="name"
-          render={({ field }) => (
-            <FormItem className="flex-1">
-              <FormLabel>{dictionary.name}</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder={dictionary["source-name"]}
-                  className="bg-background"
-                  {...field}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
+    <>
+      {existingUrls && (
+        <DiscoveryPanel
+          dictionary={dictionary.discovery}
+          existingUrls={existingUrls}
+          onSelect={(url) => {
+            form.setValue("name", new URL(url).hostname, {
+              shouldValidate: true,
+            });
+            form.setValue("url", url, { shouldValidate: true });
+            form.setFocus("name", { shouldSelect: true });
+          }}
         />
-        <FormField
-          control={form.control}
-          name="url"
-          render={({ field }) => (
-            <FormItem className="flex-2">
-              <FormLabel>{dictionary["api-url"]}</FormLabel>
-              <FormControl>
-                <Input
-                  placeholder={dictionary["api-url-placeholder"]}
-                  className="bg-background"
-                  {...field}
-                />
-              </FormControl>
-              <FormMessage />
-            </FormItem>
-          )}
-        />
-        <Button type="submit" disabled={isPending} onClick={onSubmit}>
-          {isPending ? (
-            <Loader2 className="h-4 w-4 animate-spin mr-2" />
-          ) : (
-            <Plus className="h-4 w-4 mr-2" />
-          )}
-          {dictionary["add-source"]}
-        </Button>
-        <FormMessage className="w-full">
-          {!state.success ? actionError : ""}
-        </FormMessage>
-      </form>
-    </Form>
+      )}
+      <Form {...form}>
+        <form
+          action={dispatch}
+          className="flex flex-wrap gap-4 w-full items-end border p-4 rounded-lg bg-secondary border-border"
+        >
+          <FormField
+            control={form.control}
+            name="name"
+            render={({ field }) => (
+              <FormItem className="w-full sm:flex-1">
+                <FormLabel>{dictionary.name}</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder={dictionary["source-name"]}
+                    className="bg-background"
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <FormField
+            control={form.control}
+            name="url"
+            render={({ field }) => (
+              <FormItem className="w-full sm:flex-2">
+                <FormLabel>{dictionary["api-url"]}</FormLabel>
+                <FormControl>
+                  <Input
+                    placeholder={dictionary["api-url-placeholder"]}
+                    className="bg-background"
+                    {...field}
+                  />
+                </FormControl>
+                <FormMessage />
+              </FormItem>
+            )}
+          />
+          <Button type="submit" disabled={isPending} onClick={onSubmit}>
+            {isPending ? (
+              <Loader2 className="h-4 w-4 animate-spin mr-2" />
+            ) : (
+              <Plus className="h-4 w-4 mr-2" />
+            )}
+            {dictionary["add-source"]}
+          </Button>
+          <FormMessage className="w-full">
+            {!state.success ? actionError : ""}
+          </FormMessage>
+        </form>
+      </Form>
+    </>
   );
 }

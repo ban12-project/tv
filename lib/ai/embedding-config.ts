@@ -1,12 +1,6 @@
 export const EMBEDDING_MODEL_ID = "@cf/qwen/qwen3-embedding-0.6b";
 export const EMBEDDING_DIMENSIONS = 1024;
 
-export const embeddingProviderOptions = {
-  "workers-ai": {
-    dimensions: EMBEDDING_DIMENSIONS,
-  },
-} as const;
-
 export const generateChunks = (input: string): string[] => {
   const trimmed = input.trim();
   if (!trimmed) return [];

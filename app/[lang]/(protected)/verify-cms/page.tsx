@@ -12,7 +12,7 @@ import type { Locale } from "@/i18n-config";
 import { getApiSources } from "@/lib/actions/cms";
 import { getCurrentSession } from "@/lib/auth-utils";
 import type { SelectApiSource } from "@/lib/db/schema";
-import { hasCmsAdmin } from "@/lib/features";
+import { hasCmsAdmin, hasCmsDiscovery } from "@/lib/features";
 import SourceForm from "./components/source-form";
 import SourceRow from "./components/source-row";
 
@@ -47,7 +47,12 @@ export default async function VerifyCmsPage({
       </div>
 
       <div className="space-y-6">
-        <SourceForm dictionary={messages} />
+        <SourceForm
+          dictionary={messages}
+          existingUrls={
+            hasCmsDiscovery() ? sources.map(({ url }) => url) : undefined
+          }
+        />
         <div className="border rounded-md border-border overflow-hidden">
           <Table>
             <TableHeader className="bg-muted">

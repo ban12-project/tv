@@ -2,8 +2,8 @@ import "server-only";
 import { embed, embedMany } from "ai";
 import { cosineDistance, sql } from "drizzle-orm";
 import {
+  EMBEDDING_DIMENSIONS,
   EMBEDDING_MODEL_ID,
-  embeddingProviderOptions,
   generateChunks,
 } from "@/lib/ai/embedding-config";
 import { workersAI } from "@/lib/ai/providers";
@@ -19,7 +19,7 @@ export const generateEmbeddings = async (
   const { embeddings } = await embedMany({
     model: embeddingModel,
     values: chunks,
-    providerOptions: embeddingProviderOptions,
+    dimensions: EMBEDDING_DIMENSIONS,
   });
   return embeddings.map((e, i) => ({ content: chunks[i], embedding: e }));
 };
@@ -29,7 +29,7 @@ export const generateEmbedding = async (value: string): Promise<number[]> => {
   const { embedding } = await embed({
     model: embeddingModel,
     value: input,
-    providerOptions: embeddingProviderOptions,
+    dimensions: EMBEDDING_DIMENSIONS,
   });
   return embedding;
 };

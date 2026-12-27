@@ -1,14 +1,16 @@
 import {
   convertToModelMessages,
-  stepCountIs,
+  createUIMessageStreamResponse,
+  isStepCount,
   streamText,
   tool,
+  toUIMessageStream,
   type UIMessage,
 } from "ai";
 import * as z from "zod";
 import { createResource } from "@/lib/actions/resources";
 import { findRelevantContent } from "@/lib/ai/embedding";
-import { openai } from "@/lib/ai/providers";
+import { getTextModel, textProviderOptions } from "@/lib/ai/providers";
 import { requireRegisteredUser } from "@/lib/auth-utils";
 import { hasChatbot } from "@/lib/features";
 
@@ -16,7 +18,8 @@ import { hasChatbot } from "@/lib/features";
 export const maxDuration = 30;
 
 export async function POST(req: Request) {
-  if (!hasChatbot()) {
+  const model = getTextModel();
+  if (!hasChatbot() || !model) {
     return new Response("Not Found", { status: 404 });
   }
 
@@ -29,24 +32,14 @@ export async function POST(req: Request) {
   const { messages }: { messages: UIMessage[] } = await req.json();
 
   const result = streamText({
-    model: openai("gpt-5.4-mini"),
-    providerOptions: {
-      openai: {
-        stream: true,
-      },
-    },
-    system: `You are a helpful assistant. Check your knowledge base before answering any questions.
+    model,
+    providerOptions: textProviderOptions,
+    instructions: `You are a helpful assistant. Check your knowledge base before answering any questions.
 Only respond to questions using information from tool calls.
 if no relevant information is found in the tool calls, respond, "Sorry, I don't know."
 When you mention a specific movie or TV show title, you MUST wrap it in a Markdown link like this: [Movie Name](/?q=Movie+Name) (use plus '+' or '%20' for spaces).`,
     messages: await convertToModelMessages(messages),
-    stopWhen: stepCountIs(5),
-    prepareStep: ({ stepNumber }) => {
-      if (stepNumber >= 5) {
-        return { toolChoice: "none" };
-      }
-      return {};
-    },
+    stopWhen: isStepCount(5),
     tools: {
       addResource: tool({
         description: `add a resource to your knowledge base.
@@ -70,8 +63,11 @@ When you mention a specific movie or TV show title, you MUST wrap it in a Markdo
     },
   });
 
-  return result.toUIMessageStreamResponse({
-    sendSources: true,
-    sendReasoning: true,
+  return createUIMessageStreamResponse({
+    stream: toUIMessageStream({
+      stream: result.stream,
+      sendSources: true,
+      sendReasoning: true,
+    }),
   });
 }

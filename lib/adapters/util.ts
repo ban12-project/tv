@@ -30,7 +30,8 @@ export function parseEpisodes(
   let episodes: string[] = [];
 
   if (playUrl) {
-    const m3u8Regex = /\$(https?:\/\/[^"'\s]+?\.m3u8)/g;
+    // Signed HLS URLs must retain the query, but never the next episode.
+    const m3u8Regex = /\$(https?:\/\/[^"'#\s$]+?\.m3u8(?:\?[^"'#\s]*)?)/gi;
     // Split by $$$ to handle multiple sources/playlists
     const vod_play_url_array = playUrl.split("$$$");
 
@@ -62,7 +63,7 @@ export function parseEpisodes(
   if (playUrl) {
     return playUrl
       .split("#")
-      .map((segment) => {
+      .map((segment, index) => {
         const parts = segment.split("$");
         if (parts.length >= 2) {
           return {
@@ -71,7 +72,7 @@ export function parseEpisodes(
           };
         }
         return {
-          name: `Episode ${playUrl.split("#").indexOf(segment) + 1}`,
+          name: `Episode ${index + 1}`,
           url: segment.replace(/^http:\/\//i, "https://"),
         };
       })
