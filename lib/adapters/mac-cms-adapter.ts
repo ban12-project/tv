@@ -1,4 +1,5 @@
 import { inferContentProfile } from "@/lib/content-profile";
+import { catalogMetadata } from "./catalog-metadata";
 import type {
   MacCMSListParams,
   MacCMSVideo,
@@ -138,17 +139,14 @@ export class MacCMSAdapter implements VideoSourceAdapter {
   private mapToVideo = (item: MacCMSVideo): Video => {
     const episodes = parseEpisodes(item.vod_play_url);
     const type = getType(item);
-    const image =
-      typeof item.vod_pic === "string"
-        ? item.vod_pic.replace(/^http:\/\//i, "https://")
-        : "";
+    const { description, blurb, image } = catalogMetadata(item);
     const contentProfile = inferContentProfile({
       title: item.vod_name,
       genre: [item.type_name],
-      description: item.vod_content ?? "",
+      description,
       episodes,
       remarks: item.vod_remarks,
-      blurb: item.vod_blurb,
+      blurb,
     });
 
     return {
@@ -166,9 +164,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       year: item.vod_year,
       duration:
         typeof item.vod_duration === "string" ? item.vod_duration : undefined,
-      description: item.vod_content
-        ? item.vod_content.replace(/<[^>]*>/g, "").trim()
-        : "", // Remove HTML tags
+      description,
       image,
       backgroundImage: image,
       director: item.vod_director,
@@ -177,7 +173,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       vod_play_from: item.vod_play_from,
       episodes,
       remarks: item.vod_remarks,
-      blurb: item.vod_blurb,
+      blurb,
       contentKind: contentProfile.kind,
       contentConfidence: contentProfile.confidence,
       contentSignals: contentProfile.signals,
