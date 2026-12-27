@@ -1,11 +1,13 @@
 import { i18n } from "@/i18n-config";
 import { absoluteUrl } from "@/lib/seo";
 
-const xmlHeader = '<?xml version="1.0" encoding="UTF-8"?>';
-const namespace = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
+export const xmlHeader = '<?xml version="1.0" encoding="UTF-8"?>';
+export const namespace = 'xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"';
 
-function escapeXml(text: string) {
+export function escapeXml(text: string) {
   return text
+    .toWellFormed()
+    .replace(/[^\t\n\r\u0020-\ud7ff\ue000-\ufffd\u{10000}-\u{10ffff}]/gu, "")
     .replaceAll("&", "&amp;")
     .replaceAll("<", "&lt;")
     .replaceAll(">", "&gt;")

@@ -15,6 +15,7 @@ export interface MacCMSVideo {
   vod_play_from: string;
   vod_play_url: string;
   vod_time: string;
+  vod_duration?: string;
   vod_blurb?: string;
   vod_lang?: string;
 }

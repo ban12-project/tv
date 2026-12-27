@@ -112,7 +112,7 @@ async function PublicTitles({ dictionary }: { dictionary: Messages }) {
         {catalog.slice(0, 20).map(({ path, title }) => (
           <Link
             key={path}
-            href={`${path}/1`}
+            href={path}
             prefetch={false}
             className="block max-w-52 shrink-0 truncate underline decoration-muted-foreground/35 underline-offset-4 transition-colors hover:text-primary focus-visible:text-primary"
           >

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 import { type ComponentProps, Suspense, ViewTransition } from "react";
+import Link from "@/components/link";
 import { RecommendationDialog } from "@/components/recommendation-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import WatchClient from "@/components/watch-client";
@@ -177,7 +178,9 @@ export default async function WatchPage({ params }: Props) {
   const path = `/watch/${sourceId}/${id}/${ep}`;
   const pageUrl = absoluteUrl(`/${lang}${path}`);
   const isSeries = video.type === "tv";
-  const seriesId = absoluteUrl(`/${lang}/watch/${sourceId}/${id}/1#series`);
+  const titlePath = `/watch/${sourceId}/${id}`;
+  const titleUrl = absoluteUrl(`/${lang}${titlePath}`);
+  const seriesId = `${titleUrl}#series`;
 
   return (
     <main className="space-y-8">
@@ -208,6 +211,12 @@ export default async function WatchPage({ params }: Props) {
                 {
                   "@type": "ListItem",
                   position: 2,
+                  name: video.title,
+                  item: titleUrl,
+                },
+                {
+                  "@type": "ListItem",
+                  position: 3,
                   name: title,
                   item: pageUrl,
                 },
@@ -225,6 +234,7 @@ export default async function WatchPage({ params }: Props) {
                   "@type": "TVSeries",
                   "@id": seriesId,
                   name: video.title,
+                  url: titleUrl,
                   numberOfEpisodes: video.episodes?.length,
                 },
               }),
@@ -273,6 +283,13 @@ export default async function WatchPage({ params }: Props) {
           </div>
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm md:text-base text-muted-foreground font-medium tabular-nums">
+            <Link
+              href={titlePath}
+              prefetch={false}
+              className="font-semibold text-primary hover:underline"
+            >
+              {dictionary.watch["title-details"]}
+            </Link>
             {video.year && <span>{video.year}</span>}
             <span>•</span>
             <span>{video.genre.join(", ")}</span>

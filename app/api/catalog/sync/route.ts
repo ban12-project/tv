@@ -7,6 +7,7 @@ import { groupRecommendations } from "@/lib/episode-catalog";
 import { getAccessMode, hasDatabase } from "@/lib/features";
 import { getIndexNowConfig, notifyIndexNow } from "@/lib/indexnow";
 import { sourceProvider } from "@/lib/source-provider";
+import { syncVideoMetadata } from "@/lib/sync-video";
 
 export async function POST(request: Request) {
   const secret = process.env.CATALOG_SYNC_SECRET;
@@ -75,9 +76,13 @@ export async function POST(request: Request) {
     const notifications = getIndexNowConfig()
       ? await flushNotifications(store, notifyIndexNow)
       : null;
-    const retry = failed > 0 || notifications?.retry;
+    const videos = await syncVideoMetadata(sources).catch(() => ({
+      error: "video_sync_failed",
+    }));
+    const retry =
+      failed > 0 || notifications?.retry || (videos && "error" in videos);
     return Response.json(
-      { sources: feeds.length, changed, failed, notifications },
+      { sources: feeds.length, changed, failed, notifications, videos },
       { status: retry ? 503 : 200 },
     );
   } catch {

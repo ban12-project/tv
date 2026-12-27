@@ -27,7 +27,15 @@ export async function GET(request: Request) {
     try {
       const entries = await getCatalogShard(Number(part));
       return entries.length
-        ? xml(sitemapUrls(entries))
+        ? xml(
+            sitemapUrls(
+              entries.flatMap((entry) =>
+                entry.path.endsWith("/1")
+                  ? [{ path: entry.path.slice(0, -2) }, entry]
+                  : [entry],
+              ),
+            ),
+          )
         : new Response(null, { status: 404 });
     } catch {
       // Do not report an existing shard as removed during a database outage.
@@ -48,6 +56,8 @@ export async function GET(request: Request) {
   const paths = [home];
   const limit = Math.floor(50000 / i18n.locales.length);
   for (const { path, count } of (await getPublicCatalog()) ?? []) {
+    if (paths.length >= limit) break;
+    paths.push({ path });
     for (let ep = 1; ep <= count && paths.length < limit; ep++)
       paths.push({ path: `${path}/${ep}` });
   }
