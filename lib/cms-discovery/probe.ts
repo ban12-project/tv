@@ -64,10 +64,30 @@ function inspect(pages: Page[], complete: boolean) {
   return { categories, rows, filter, content };
 }
 
+// Compare only opaque row digests in memory. Never store or send titles and
+// media links in the import report. A partial overlap can catch rolling feeds.
+function rowDigests(rows: Page["list"]) {
+  const digests = new Set<string>();
+  for (const { vod_id, vod_name, vod_play_url } of rows) {
+    if (!vod_play_url) continue;
+    digests.add(
+      createHash("sha256")
+        .update(JSON.stringify([vod_id, vod_name, vod_play_url]))
+        .digest("hex"),
+    );
+  }
+  return digests;
+}
+
+export async function readComparisonPage(url: string, read: Read) {
+  return rowDigests((await fetchPage(read, url, "detail", 1)).list);
+}
+
 export async function probe(
   candidate: Candidate,
   read: Read,
   recordSample?: (id: string) => void,
+  comparisons?: Map<string, Set<string>>,
 ) {
   const start = performance.now();
   const pages: Page[] = [];
@@ -174,6 +194,8 @@ export async function probe(
       playback.successful > 0 &&
       playback.corsPassed > 0 &&
       !partial;
+    if (eligible && comparisons)
+      comparisons.set(candidate.url, rowDigests(videos));
     // Compare exact samples in this run only. Do not surface titles, media
     // URLs or sample fingerprints, and don't assume tiny catalogs are mirrors.
     if (eligible && recordSample && videos.length >= 5) {

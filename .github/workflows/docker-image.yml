@@ -58,6 +58,9 @@ jobs:
             NEXT_PUBLIC_GA_ID=${{ vars.NEXT_PUBLIC_GA_ID }}
             NEXT_PUBLIC_AUTH_ENABLED=${{ vars.NEXT_PUBLIC_AUTH_ENABLED }}
             CMS_PREFERRED_SOURCE_IDS=${{ vars.CMS_PREFERRED_SOURCE_IDS }}
+            CMS_DISCOVERY_ENABLED=${{ vars.CMS_DISCOVERY_ENABLED }}
+            CMS_DISCOVERY_AUTO_IMPORT=${{ vars.CMS_DISCOVERY_AUTO_IMPORT }}
+            CMS_IMPORT_TOKEN_SHA256=${{ vars.CMS_IMPORT_TOKEN_SHA256 }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 

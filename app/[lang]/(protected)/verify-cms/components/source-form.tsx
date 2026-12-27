@@ -28,7 +28,9 @@ const initialState = {
 export default function SourceForm({
   dictionary,
   existingUrls,
+  autoImport,
 }: {
+  autoImport?: boolean;
   existingUrls?: string[];
   dictionary: Messages["verify-cms"];
 }) {
@@ -82,6 +84,7 @@ export default function SourceForm({
       {existingUrls && (
         <DiscoveryPanel
           dictionary={dictionary.discovery}
+          autoImport={autoImport}
           existingUrls={existingUrls}
           onSelect={(url) => {
             form.setValue("name", new URL(url).hostname, {

@@ -1,7 +1,9 @@
 import type { LookupAddress } from "node:dns";
 import { lookup } from "node:dns/promises";
+import type { IncomingMessage } from "node:http";
 import { get } from "node:https";
 import { isIP } from "node:net";
+import { ReadableStream as NodeReadableStream } from "node:stream/web";
 import ipaddr from "ipaddr.js";
 import { z } from "zod";
 
@@ -91,7 +93,7 @@ function createFallback() {
     const url = new URL("https://dns.google/resolve");
     url.searchParams.set("name", host);
     url.searchParams.set("type", "A");
-    const { body } = await request(url, "dns", signal);
+    const { body } = await readResource(url.href, "dns", signal);
     const result = dnsAnswer.parse(JSON.parse(body.toString()));
     const answers = result.Answer.filter((a) => a.type === 1);
     if (!answers.length || answers.some((a) => isIP(a.data) !== 4))
@@ -143,115 +145,141 @@ function request(
     )
   )
     throw new ProbeError("blocked");
-  return new Promise<{ body: Buffer; redirect?: string; cors: boolean }>(
-    (resolve, reject) => {
-      const req = get(
-        url,
-        {
-          agent: false,
-          signal,
-          headers: {
-            "User-Agent": "EChengTV-Catalog/1.0",
-            "Accept-Encoding": "identity",
-            ...(kind === "media" && { Range: `bytes=0-${limit - 1}` }),
-            ...(origin &&
-              (kind === "media" || kind === "playlist") && { Origin: origin }),
-          },
-          // Fixed GitHub and resolver origins never follow redirects.
-          lookup: trusted
-            ? undefined
-            : (host, options, callback) => {
-                lookup(host, { all: true })
-                  .then((addresses) =>
-                    vettedAddresses(
-                      addresses,
-                      fallback && (() => fallback(host, signal)),
-                    ),
-                  )
-                  .then(
-                    (addresses) => {
-                      if (options.all) callback(null, addresses);
-                      else
-                        callback(
-                          null,
-                          addresses[0].address,
-                          addresses[0].family,
-                        );
-                    },
-                    (error) => callback(error, "", 0),
-                  );
-              },
+  return new Promise<
+    | { stream: IncomingMessage; cors: boolean }
+    | { redirect: string; cors: boolean }
+  >((resolve, reject) => {
+    const req = get(
+      url,
+      {
+        agent: false,
+        signal,
+        headers: {
+          "User-Agent": "EChengTV-Catalog/1.0",
+          "Accept-Encoding": "identity",
+          ...(kind === "media" && { Range: `bytes=0-${limit - 1}` }),
+          ...(origin &&
+            (kind === "media" || kind === "playlist") && { Origin: origin }),
         },
-        (res) => {
-          const status = res.statusCode ?? 0;
-          const allow = res.headers["access-control-allow-origin"];
-          const cors =
-            allow === "*" ||
-            (!!origin && allow === origin) ||
-            origin === url.origin;
+        // Fixed GitHub and resolver origins never follow redirects.
+        lookup: trusted
+          ? undefined
+          : (host, options, callback) => {
+              lookup(host, { all: true })
+                .then((addresses) =>
+                  vettedAddresses(
+                    addresses,
+                    fallback && (() => fallback(host, signal)),
+                  ),
+                )
+                .then(
+                  (addresses) => {
+                    if (options.all) callback(null, addresses);
+                    else
+                      callback(null, addresses[0].address, addresses[0].family);
+                  },
+                  (error) => callback(error, "", 0),
+                );
+            },
+      },
+      (res) => {
+        const status = res.statusCode ?? 0;
+        const allow = res.headers["access-control-allow-origin"];
+        const cors =
+          allow === "*" ||
+          (!!origin && allow === origin) ||
+          origin === url.origin;
 
-          if (
-            !trusted &&
-            [301, 302, 303, 307, 308].includes(status) &&
-            res.headers.location
-          ) {
-            resolve({
-              redirect: res.headers.location,
-              body: Buffer.alloc(0),
-              cors,
-            });
-            res.destroy();
-            return;
-          }
-          if (status !== 200 && !(kind === "media" && status === 206)) {
-            reject(new ProbeError("http"));
-            res.destroy();
-            return;
-          }
-          const chunks: Buffer[] = [];
-          let size = 0;
-          res.on("error", reject);
-          res.on("data", (chunk: Buffer) => {
-            if (kind === "media" && size + chunk.length >= limit) {
-              chunks.push(chunk.subarray(0, limit - size));
-              resolve({ body: Buffer.concat(chunks), cors });
-              res.destroy();
-            } else if (size + chunk.length > limit) {
-              reject(new ProbeError("oversize"));
-              res.destroy();
-            } else {
-              size += chunk.length;
-              chunks.push(chunk);
-            }
+        if (
+          !trusted &&
+          [301, 302, 303, 307, 308].includes(status) &&
+          res.headers.location
+        ) {
+          resolve({
+            redirect: res.headers.location,
+            cors,
           });
-          res.on("end", () => resolve({ body: Buffer.concat(chunks), cors }));
-        },
-      );
-      req.on("error", reject);
-    },
-  );
+          res.destroy();
+          return;
+        }
+        if (status !== 200 && !(kind === "media" && status === 206)) {
+          reject(new ProbeError("http"));
+          res.destroy();
+          return;
+        }
+        resolve({ stream: res, cors });
+      },
+    );
+    req.on("error", reject);
+  });
+}
+
+// Reuse the same DNS, redirect, timeout and size checks for discovery and
+// playback catalog reads. Streaming searches can consume the first item early.
+async function* bounded(stream: IncomingMessage, kind: keyof typeof limits) {
+  const limit = limits[kind];
+  let size = 0;
+  for await (const chunk of stream) {
+    if (kind === "media" && size + chunk.length >= limit) {
+      yield chunk.subarray(0, limit - size) as Buffer;
+      return;
+    }
+    size += chunk.length;
+    if (size > limit) throw new ProbeError("oversize");
+    yield chunk as Buffer;
+  }
+}
+
+async function openResource(
+  value: string,
+  kind: keyof typeof limits,
+  signal: AbortSignal,
+  origin?: string,
+  fallback?: ReturnType<typeof createFallback>,
+) {
+  let url = publicUrl(value);
+  let cors = true;
+  for (let hop = 0; hop <= 2; hop++) {
+    signal.throwIfAborted();
+    const result = await request(url, kind, signal, origin, fallback);
+    cors &&= result.cors;
+    if ("stream" in result)
+      return { chunks: bounded(result.stream, kind), cors, url: url.href };
+    url = publicUrl(result.redirect, url.href);
+  }
+  throw new ProbeError("http");
+}
+
+async function readResource(...args: Parameters<typeof openResource>) {
+  const { chunks, ...meta } = await openResource(...args);
+  return { body: Buffer.concat(await Array.fromAsync(chunks)), ...meta };
+}
+
+function configuredFallback() {
+  return process.env.CMS_DISCOVERY_DOH === "1" ? createFallback() : undefined;
 }
 
 export function createReader(runSignal: AbortSignal, origin?: string): Read {
-  const fallback =
-    process.env.CMS_DISCOVERY_DOH === "1" ? createFallback() : undefined;
-  return async (value, kind) => {
-    const signal = AbortSignal.any([runSignal, AbortSignal.timeout(4500)]);
-    let url = publicUrl(value);
-    let cors = true;
-    for (let hop = 0; hop <= 2; hop++) {
-      signal.throwIfAborted();
-      const { redirect, ...result } = await request(
-        url,
-        kind,
-        signal,
-        origin,
-        fallback,
-      );
-      cors &&= result.cors;
-      if (!redirect) return { body: result.body, cors, url: url.href };
-      url = publicUrl(redirect, url.href);
-    }
-    throw new ProbeError("http");
-  };
+  const fallback = configuredFallback();
+  return (value, kind) =>
+    readResource(
+      value,
+      kind,
+      AbortSignal.any([runSignal, AbortSignal.timeout(4500)]),
+      origin,
+      fallback,
+    );
+}
+
+export async function fetchPublicCms(url: string, signal?: AbortSignal) {
+  const { chunks } = await openResource(
+    url,
+    "api",
+    signal ?? AbortSignal.timeout(5000),
+    undefined,
+    configuredFallback(),
+  );
+  return new Response(
+    NodeReadableStream.from(chunks) as ReadableStream<Uint8Array>,
+  );
 }

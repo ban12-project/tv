@@ -56,6 +56,10 @@ export function hasCmsDiscovery() {
   return hasCmsAdmin() && process.env.CMS_DISCOVERY_ENABLED === "1";
 }
 
+export function hasCmsAutoImport() {
+  return hasCmsDiscovery() && process.env.CMS_DISCOVERY_AUTO_IMPORT === "1";
+}
+
 export function parseEnvCmsSources(): EnvCmsSource[] {
   const raw = process.env.MAC_CMS_SOURCES;
   if (!hasValue(raw)) return [];

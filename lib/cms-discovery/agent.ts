@@ -9,6 +9,7 @@ import {
   strategies,
 } from "./catalog";
 import { createReader, publicUrl, type Read } from "./http";
+import { endpointDigest } from "./import-protocol";
 import { type Measurement, probe } from "./probe";
 import { discoverWeb } from "./search";
 
@@ -36,6 +37,8 @@ export function discoverySettings() {
 
 export async function runDiscovery({
   existing,
+  existingDigests,
+  comparisons,
   catalogs = [],
   model,
   origin,
@@ -46,6 +49,8 @@ export async function runDiscovery({
   read = createReader(signal, origin),
 }: {
   existing: string[];
+  existingDigests?: Set<string>;
+  comparisons?: Map<string, Set<string>>;
   catalogs?: string[];
   model?: LanguageModel;
   origin?: string;
@@ -99,7 +104,7 @@ export async function runDiscovery({
         const candidate = feed[i];
         if (!candidate) continue;
         const id = key(candidate.url);
-        if (known.has(id)) {
+        if (known.has(id) || existingDigests?.has(endpointDigest(id))) {
           skipped.add(id);
         } else {
           if (feed === web?.found) webFound.add(id);
@@ -116,7 +121,9 @@ export async function runDiscovery({
     const batch = queue.slice(0, Math.min(2, maxSources - tried.size));
     for (const item of batch) tried.add(item.url);
     const results = await Promise.all(
-      batch.map((item) => probe(item, read, (id) => samples.set(item.url, id))),
+      batch.map((item) =>
+        probe(item, read, (id) => samples.set(item.url, id), comparisons),
+      ),
     );
     measurements.push(...results);
     return results.map((m) => ({

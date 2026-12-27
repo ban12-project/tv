@@ -1,0 +1,50 @@
+import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
+import https from "node:https";
+import { syncBuiltinESMExports } from "node:module";
+import { PassThrough } from "node:stream";
+import { test } from "node:test";
+import { createReader, fetchPublicCms } from "./http";
+
+test("registered endpoints stay bounded, validate redirect targets and stream before EOF", async (t) => {
+  const site = "https://feed.fixture.org";
+  const stream = new PassThrough();
+  const calls: string[] = [];
+  const mock = t.mock.method(
+    https,
+    "get",
+    (url: URL, _: unknown, respond: (value: PassThrough) => void) => {
+      calls.push(url.href);
+      const redirect = url.pathname === "/redirect";
+      const body = url.pathname === "/stream" ? stream : new PassThrough();
+      respond(
+        Object.assign(body, {
+          statusCode: redirect ? 302 : 200,
+          headers: redirect ? { location: "https://127.0.0.1/hidden" } : {},
+        }),
+      );
+      if (!redirect && body !== stream) body.end(Buffer.alloc(2 * 1024 * 1024));
+      return new EventEmitter();
+    },
+  );
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+    stream.destroy();
+  });
+  await assert.rejects(fetchPublicCms(`${site}/redirect`), { code: "blocked" });
+  assert.deepEqual(calls, [`${site}/redirect`]);
+  const oversized = await fetchPublicCms(`${site}/large`);
+  await assert.rejects(oversized.text(), { code: "oversize" });
+  const read = createReader(AbortSignal.timeout(1000));
+  assert.equal((await read(`${site}/segment`, "media")).body.length, 65536);
+  const response = await fetchPublicCms(`${site}/stream`);
+  const reader = response.body?.getReader();
+  assert.ok(reader);
+  stream.write("first");
+  assert.equal((await reader.read()).value?.toString(), "first");
+  stream.end("second");
+  assert.equal((await reader.read()).value?.toString(), "second");
+  assert.equal((await reader.read()).done, true);
+});
