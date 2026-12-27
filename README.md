@@ -86,6 +86,18 @@ CI reads `.node-version`; update the Docker image version alongside it.
    pnpm dev
    ```
 
+## Preferred playback sources
+
+Set `CMS_PREFERRED_SOURCE_IDS` to a comma-separated list of source IDs, highest
+priority first. The same setting works with database and environment sources.
+The Docker workflow takes its default from the repository variable of the same
+name. Use only public IDs here. A runtime setting overrides that default.
+
+Search keeps one playable result per title, year and type. A preferred match
+replaces a fallback even when it arrives later. Alternatives in the player
+follow the same order. Direct links, watch history and manual selections keep
+the selected source. Unknown IDs are ignored.
+
 ## MacCMS source discovery
 
 Run `pnpm --silent cms:discover` to print a JSON report. The CLI reads the

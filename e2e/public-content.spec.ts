@@ -109,6 +109,26 @@ test.describe("public content", () => {
     await expect(page.getByRole("link", { name: /Bullet Train/ })).toBeVisible();
   });
 
+  test("a slower preferred feed wins duplicate results and preserves explicit choices", async ({ page }) => {
+    await page.goto("/en?q=priority");
+    const preferred = page.locator('a[href="/en/watch/preferred/2002/1"]');
+    const fallback = page.locator('a[href="/en/watch/fixture/2001/1"]');
+    await expect(preferred).toBeVisible();
+    await expect(fallback).toHaveCount(0);
+    await page.goto("/en");
+    await page.locator('input[name="query"]:not([readonly])').fill("priority");
+    await expect(preferred).toBeVisible();
+    await expect(fallback).toHaveCount(0);
+    await page.goto("/en/watch/fixture/2001/1");
+    const primary = page.getByRole("button", { name: /Preferred CMS/ });
+    await expect(primary).toBeVisible();
+    await expect(page).toHaveURL(/watch\/fixture\/2001\/1$/);
+    const alternatives = page.getByRole("button", { name: /Preferred CMS|Fixture CMS/ });
+    await expect(alternatives.first()).toHaveText(/Preferred CMS/);
+    await primary.click();
+    await expect(page).toHaveURL(/watch\/preferred\/2002\/1$/);
+  });
+
   test("opens a watch page from search results", async ({ page }) => {
     await page.goto("/en?q=bullet");
 

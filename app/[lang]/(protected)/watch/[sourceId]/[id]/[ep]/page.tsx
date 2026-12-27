@@ -161,6 +161,7 @@ export default async function WatchPage({ params }: Props) {
   const sourceGroups: {
     name: string;
     sourceId: string;
+    sourceRank?: number;
     videoId: string;
     episodes: Episode[];
     contentProfile?: ContentProfile;
@@ -170,6 +171,7 @@ export default async function WatchPage({ params }: Props) {
   sourceGroups.push({
     name: video.sourceName,
     sourceId: decodedSourceId,
+    sourceRank: video.sourceRank,
     videoId: id,
     episodes: video.episodes || [],
     contentProfile: initialContentProfile,

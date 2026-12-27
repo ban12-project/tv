@@ -22,12 +22,19 @@ const appEnv = {
   SUPABASE_ENDPOINT: "",
   SUPABASE_ANON_KEY: "",
   BETTER_AUTH_URL: baseURL,
+  CMS_PREFERRED_SOURCE_IDS: "preferred",
   MAC_CMS_SOURCES: JSON.stringify([
     {
       id: "fixture",
       name: "Fixture CMS",
       type: "json",
       url: `${fixtureBaseURL}/api.php/provide/vod/`,
+    },
+    {
+      id: "preferred",
+      name: "Preferred CMS",
+      type: "json",
+      url: `${fixtureBaseURL}/preferred`,
     },
   ]),
   NEXT_PUBLIC_HOST_URL: baseURL,

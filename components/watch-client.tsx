@@ -42,6 +42,7 @@ import type {
   AdSkipFeedbackContext,
   AdSkipFeedbackPayload,
 } from "@/lib/player/ad-feedback";
+import { bySourceRank } from "@/lib/source-priority";
 import { cn } from "@/lib/utils";
 
 interface WatchProgress {
@@ -53,6 +54,7 @@ interface WatchProgress {
 interface WatchSource {
   name: string;
   sourceId: string;
+  sourceRank?: number;
   videoId: string;
   episodes: Episode[];
   contentProfile?: ContentProfile | null;
@@ -200,7 +202,7 @@ export default function WatchClient({
 
   // Sources state initialized with cached matches if any
   const [sources, setSources] = React.useState(() => {
-    const cached = matchesCache.get(video.id);
+    const cached = matchesCache.get(video.uniqueKey);
     if (cached) {
       // Merge initial (current) source with cached ones
       const combined = [...initialSources];
@@ -210,7 +212,7 @@ export default function WatchClient({
           combined.push(s);
         }
       }
-      return combined;
+      return combined.sort(bySourceRank);
     }
     return initialSources;
   });
@@ -220,7 +222,6 @@ export default function WatchClient({
     setActivePlayback(initialSourceId, initialEpisodeIndex);
   }, [initialSourceId, initialEpisodeIndex, setActivePlayback]);
 
-  // biome-ignore lint/correctness/useExhaustiveDependencies: Intentionally narrow deps - findMatchesStream only uses video.id/title internally
   React.useEffect(() => {
     let isMounted = true;
     const fetchMatches = async () => {
@@ -244,14 +245,15 @@ export default function WatchClient({
                   newSources.push({
                     name: match.sourceName || `Source (${match.sourceId})`,
                     sourceId: match.sourceId,
+                    sourceRank: match.video.sourceRank,
                     videoId: match.video.id,
                     episodes: match.video.episodes || [],
                     contentProfile: inferContentProfile(match.video),
                   });
                 }
               }
-              // Update cache
-              matchesCache.set(video.id, newSources);
+              newSources.sort(bySourceRank);
+              matchesCache.set(video.uniqueKey, newSources);
               return newSources;
             });
           }
@@ -265,7 +267,7 @@ export default function WatchClient({
     return () => {
       isMounted = false;
     };
-  }, [video.id, video.title]); // Use primitives to avoid re-runs on unrelated property changes
+  }, [video.uniqueKey, video.title, video.year, video.type]);
 
   const currentSource =
     sources.find((s) => s.sourceId === activeSourceId) || sources[0];

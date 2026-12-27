@@ -102,6 +102,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     baseUrl: string,
     id: string = "unknown",
     name: string = "Unknown Source",
+    readonly sourceRank?: number,
   ) {
     this.baseUrl = baseUrl;
     this.id = id;
@@ -195,6 +196,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       id: item.vod_id.toString(),
       sourceId: this.id,
       sourceName: this.name,
+      sourceRank: this.sourceRank,
       uniqueKey: getVideoUniqueKey({
         title: item.vod_name,
         year: item.vod_year,
@@ -243,7 +245,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     if (params.pagesize) apiParams.pagesize = params.pagesize.toString();
     else if (params.limit) apiParams.pagesize = params.limit.toString();
 
-    const response = await this.fetchAPI(apiParams);
+    const response = await this.fetchAPI(apiParams, AbortSignal.timeout(5000));
 
     if (!Array.isArray(response?.list)) {
       return {
@@ -364,12 +366,19 @@ export class MacCMSAdapter implements VideoSourceAdapter {
    * @param query Search query
    * @param page Page number
    */
-  async *searchStream(query: string, page = 1): AsyncGenerator<SearchResult> {
-    yield* this.getVideosStream({
-      wd: query,
-      pg: page,
-      ac: "detail",
-    });
+  async *searchStream(
+    query: string,
+    page = 1,
+    signal?: AbortSignal,
+  ): AsyncGenerator<SearchResult> {
+    yield* this.getVideosStream(
+      {
+        wd: query,
+        pg: page,
+        ac: "detail",
+      },
+      signal,
+    );
   }
 
   /**
@@ -377,6 +386,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
    */
   private async *getVideosStream(
     params: MacCMSListParams,
+    parent?: AbortSignal,
   ): AsyncGenerator<SearchResult> {
     const apiParams: Record<string, string> = {
       ac: params.ac || "detail",
@@ -391,12 +401,10 @@ export class MacCMSAdapter implements VideoSourceAdapter {
 
     const url = `${this.baseUrl}?${new URLSearchParams(apiParams).toString()}`;
 
-    const controller = new AbortController();
-    const timeoutId = setTimeout(() => controller.abort(), 5000);
-
+    const timeout = AbortSignal.timeout(5000);
+    const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
     try {
-      const res = await fetch(url, { signal: controller.signal });
-      clearTimeout(timeoutId);
+      const res = await fetch(url, { signal });
 
       if (!res.ok || !res.body) {
         return;
@@ -426,8 +434,8 @@ export class MacCMSAdapter implements VideoSourceAdapter {
         }
       }
     } catch (e) {
-      clearTimeout(timeoutId);
-      if ((e as Error).name === "AbortError") {
+      if (parent?.aborted) return;
+      if (signal.aborted) {
         console.warn(`Streaming fetch timeout for ${this.name}`);
       } else {
         console.error(`Streaming fetch error for ${this.name}:`, e);

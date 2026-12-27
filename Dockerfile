@@ -92,6 +92,10 @@ COPY --from=builder --chown=node:node /app/.next/static ./.next/static
 # Switch to non-root user for security best practices
 USER node
 
+# Public source IDs, overridable when starting the container.
+ARG CMS_PREFERRED_SOURCE_IDS
+ENV CMS_PREFERRED_SOURCE_IDS=$CMS_PREFERRED_SOURCE_IDS
+
 # Expose port 3000 to allow HTTP traffic
 EXPOSE 3000
 

@@ -14,6 +14,7 @@ import {
   upsertEpisodeMetadataCacheQuery,
 } from "@/lib/db/queries";
 import { hasDatabase } from "@/lib/features";
+import { mergeSearchResults, sortVideos } from "@/lib/source-priority";
 import { MissingApiSourcesError, sourceProvider } from "@/lib/source-provider";
 
 const searchSchema = z.object({
@@ -119,7 +120,7 @@ export async function fetchVideoDetails(id: string, sourceId: string) {
 
 export async function getInitialSearchResults(query: string) {
   "use cache";
-  cacheTag(`search-${query}`);
+  cacheTag(`search-${query}`, "api-sources");
   cacheLife("hours");
 
   const validatedFields = searchSchema.safeParse({ query });
@@ -128,18 +129,15 @@ export async function getInitialSearchResults(query: string) {
     return [];
   }
 
-  // Fetch just the first page (non-streaming or simulated)
-  // We'll use the searchStream but only take the first chunk(s) or use a non-streaming alternative if available.
-  // Since sourceProvider.searchStream returns a generator, we can consume it partially.
-  const results: Video[] = [];
+  const results = new Map<string, Video>();
+  const limit = 20;
   try {
-    const stream = sourceProvider.searchStream(validatedFields.data.query);
-    for await (const chunk of stream) {
-      if (chunk.videos) {
-        results.push(...chunk.videos);
-        if (results.length >= 20) break;
-      }
-    }
+    const stream = sourceProvider.searchStream(
+      validatedFields.data.query,
+      1,
+      () => results.size >= limit,
+    );
+    for await (const chunk of stream) mergeSearchResults(results, chunk.videos);
   } catch (e) {
     if (e instanceof MissingApiSourcesError) {
       throw e;
@@ -147,7 +145,7 @@ export async function getInitialSearchResults(query: string) {
     console.error("Initial search failed", e);
   }
 
-  return results;
+  return sortVideos([...results.values()], query).slice(0, limit);
 }
 
 export async function searchVideosStream(query: string) {
