@@ -4,7 +4,7 @@ import { type ComponentProps, Suspense, ViewTransition } from "react";
 import { RecommendationDialog } from "@/components/recommendation-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import WatchClient from "@/components/watch-client";
-import { getDictionary } from "@/get-dictionary";
+import { getDictionary, type Messages } from "@/get-dictionary";
 import type { Locale } from "@/i18n-config";
 import {
   fetchVideoDetails,
@@ -15,7 +15,7 @@ import {
   checkIsRecommended,
   getRecommendedVideoTitle,
 } from "@/lib/actions/recommendations";
-import type { ContentProfile, Episode } from "@/lib/adapters/types";
+import type { ContentProfile, Episode, Video } from "@/lib/adapters/types";
 import { getCurrentSession } from "@/lib/auth-utils";
 import {
   inferContentProfile,
@@ -39,6 +39,18 @@ type Props = Readonly<{
   }>;
 }>;
 
+function episodeMetadata(video: Video, ep: string, dictionary: Messages) {
+  const count = video.episodes?.length ?? 0;
+  if (!/^[1-9]\d*$/.test(ep) || Number(ep) > count) notFound();
+
+  const description = video.description || dictionary["root-description"];
+  if (count === 1) return { title: video.title, description };
+
+  const label = dictionary.watch["episode-number"].replace("{number}", ep);
+  const title = `${video.title} · ${label}`;
+  return { title, description: `${title} — ${description}` };
+}
+
 export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const { lang, sourceId, id, ep } = await params;
   const decodedSourceId = decodeURIComponent(sourceId);
@@ -51,14 +63,14 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   if (!video) {
     return {
       metadataBase: new URL(getPublicHostUrl()),
+      robots: { index: false },
       title: dictionary["brand-name"],
       description: dictionary["root-description"],
     };
   }
 
   const path = `/watch/${sourceId}/${id}/${ep}`;
-  const title = video.title;
-  const description = video.description || dictionary["root-description"];
+  const { title, description } = episodeMetadata(video, ep, dictionary);
   const images = video.image ? [absoluteUrl(video.image)] : undefined;
   const openGraphType =
     video.type === "movie" ? "video.movie" : "video.tv_show";
@@ -140,9 +152,7 @@ export default async function WatchPage({ params }: Props) {
     inferContentProfile(video, { aspectRatio: initialAspectRatio }),
   );
 
-  const episodeIndex = Number.parseInt(ep, 10) - 1;
-  const validIndex =
-    !Number.isNaN(episodeIndex) && episodeIndex >= 0 ? episodeIndex : 0;
+  const { title, description } = episodeMetadata(video, ep, dictionary);
 
   // Matches are now fetched client-side in WatchClient via streaming
   const sourceGroups: {
@@ -176,8 +186,8 @@ export default async function WatchPage({ params }: Props) {
               "@type": "WebPage",
               "@id": `${pageUrl}#webpage`,
               url: pageUrl,
-              name: video.title,
-              description: video.description,
+              name: title,
+              description,
               inLanguage: lang,
               isPartOf: { "@id": absoluteUrl("/#website") },
             },
@@ -194,7 +204,7 @@ export default async function WatchPage({ params }: Props) {
                 {
                   "@type": "ListItem",
                   position: 2,
-                  name: video.title,
+                  name: title,
                   item: pageUrl,
                 },
               ],
@@ -217,7 +227,7 @@ export default async function WatchPage({ params }: Props) {
         video={video}
         sources={sourceGroups}
         dictionary={dictionary}
-        initialEpisodeIndex={validIndex}
+        initialEpisodeIndex={Number(ep) - 1}
         initialSourceId={decodedSourceId}
         initialAspectRatio={initialAspectRatio}
         initialContentProfile={initialContentProfile}

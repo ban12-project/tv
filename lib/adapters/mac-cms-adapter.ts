@@ -62,12 +62,13 @@ export class MacCMSAdapter implements VideoSourceAdapter {
    */
   private async fetchAPI(
     params: Record<string, string>,
+    signal?: AbortSignal,
   ): Promise<MacCMSResponse> {
     const searchParams = new URLSearchParams(params);
     const url = `${this.baseUrl}?${searchParams.toString()}`;
 
     try {
-      const res = await fetch(url);
+      const res = await fetch(url, { signal });
       if (!res.ok) {
         throw new Error(`Failed to fetch from MacCMS: ${res.statusText}`);
       }
@@ -171,6 +172,26 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       page: Number(response.page),
       limit: Number(response.limit),
     };
+  }
+
+  // Only return the fields needed for discovery. Never cache stream URLs in the sitemap.
+  async getEpisodeCounts(ids?: Set<string>) {
+    if (ids?.size === 0) return [];
+    const response = await this.fetchAPI(
+      {
+        ac: "detail",
+        pg: "1",
+        pagesize: String(ids?.size ?? 20),
+        ...(ids && { ids: [...ids].join(",") }),
+      },
+      AbortSignal.timeout(5000),
+    );
+
+    return response.list.slice(0, ids?.size ?? 20).flatMap((item) => {
+      const id = String(item.vod_id);
+      if (!/^[1-9]\d*$/.test(id) || (ids && !ids.has(id))) return [];
+      return [{ id, count: parseEpisodes(item.vod_play_url).length }];
+    });
   }
 
   /**

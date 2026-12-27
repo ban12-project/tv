@@ -71,6 +71,7 @@
     }
   },
   "watch": {
+    "episode-number": "Episode {number}",
     "source-label": "Select Frequency",
     "episode-list": "Mission Logs",
     "sources-list": "Frequency List",

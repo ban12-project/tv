@@ -1,0 +1,106 @@
+import { expect, test } from "@playwright/test";
+import { MacCMSAdapter } from "@/lib/adapters/mac-cms-adapter";
+import { episodePaths } from "@/lib/episode-sitemap";
+
+const isPublic = process.env.ACCESS_MODE === "public";
+test.use({ userAgent: "bingbot" });
+
+test("robots and sitemap respect the deployment access mode", async ({
+  request,
+  baseURL,
+}) => {
+  const robots = await request.get("/robots.txt");
+  const sitemap = await request.get("/sitemap.xml");
+  expect(robots.status()).toBe(200);
+  expect(sitemap.status()).toBe(200);
+  const rules = await robots.text();
+  const xml = await sitemap.text();
+  if (!isPublic) {
+    expect(rules).toMatch(/^Disallow: \/$/m);
+    expect(rules).not.toContain("Sitemap:");
+    expect(xml).not.toContain("<loc>");
+    return;
+  }
+
+  expect(rules).not.toMatch(/^Disallow: \/$/m);
+  expect(rules).toContain("Disallow: /api/");
+  expect(rules).toContain(`Sitemap: ${baseURL}/sitemap.xml`);
+  const locations = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
+    (match) => match[1],
+  );
+  const paths = [
+    "",
+    "/watch/fixture/1001/1",
+    "/watch/fixture/1002/1",
+    "/watch/fixture/1002/2",
+  ];
+  expect(locations.sort()).toEqual(
+    paths
+      .flatMap((path) =>
+        ["en", "zh"].map((lang) => `${baseURL}/${lang}${path}`),
+      )
+      .sort(),
+  );
+  expect(xml).not.toContain(".m3u8");
+  expect(xml).not.toContain("api.php");
+});
+
+test("episode metadata is present in the initial HTML", async ({
+  request,
+  baseURL,
+}) => {
+  test.skip(!isPublic);
+  for (const lang of ["zh", "en"]) {
+    for (const ep of [1, 2]) {
+      const path = `/${lang}/watch/fixture/1002/${ep}`;
+      const response = await request.get(path, { maxRedirects: 0 });
+      expect(response.status()).toBe(200);
+      const html = await response.text();
+      const label = lang === "zh" ? `第 ${ep} 集` : `Episode ${ep}`;
+      const title = `ECheng Dispatch · ${label}`;
+      expect(html).toContain(`<title>${title}`);
+      expect(html).toContain(`<meta name="description" content="${title}`);
+      expect(html).toContain(`<link rel="canonical" href="${baseURL}${path}"`);
+      expect(html).not.toContain('name="robots" content="noindex');
+    }
+  }
+});
+
+test("invalid episode numbers never index as the first episode", async ({
+  request,
+}) => {
+  test.skip(!isPublic);
+  for (const ep of ["0", "01", "1junk", "3"]) {
+    const response = await request.get(`/en/watch/fixture/1002/${ep}`);
+    if (response.status() !== 404) {
+      expect(response.status()).toBe(200);
+      expect(await response.text()).toContain('name="robots" content="noindex');
+    }
+  }
+});
+
+test("database deployments list only episodes from matching recommendations", async ({
+  baseURL,
+}) => {
+  test.skip(!isPublic);
+  const port =
+    process.env.E2E_FIXTURE_PORT ?? Number(new URL(baseURL ?? "").port) + 1000;
+  const adapter = new MacCMSAdapter(
+    `http://127.0.0.1:${port}/api.php/provide/vod/`,
+  );
+  const sources = [
+    { id: "fixture", adapter },
+    { id: "other", adapter },
+  ];
+  const series = { sourceId: "fixture", videoId: "1002" };
+  expect(await episodePaths(sources, [])).toEqual([]);
+  expect(
+    await episodePaths(sources, [
+      series,
+      series,
+      { sourceId: null, videoId: "1001" },
+      { sourceId: "fixture", videoId: "1001,1002" },
+      { sourceId: "fixture", videoId: "9999" },
+    ]),
+  ).toEqual(["/watch/fixture/1002/1", "/watch/fixture/1002/2"]);
+});
