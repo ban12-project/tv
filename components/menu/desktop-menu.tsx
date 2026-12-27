@@ -87,7 +87,7 @@ export function DesktopMenu({
             ) : (
               <NavigationMenuLink
                 className={cn(navigationMenuTriggerStyle(), "bg-transparent")}
-                asChild
+                asChild={Boolean(node.href)}
               >
                 {node.href ? (
                   <Link href={node.href}>{node.title}</Link>
