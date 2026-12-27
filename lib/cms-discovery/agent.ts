@@ -10,8 +10,10 @@ import {
 } from "./catalog";
 import { createReader, publicUrl, type Read } from "./http";
 import { type Measurement, probe } from "./probe";
+import { discoverWeb } from "./search";
 
-const maxSources = 6;
+export const defaultSources = 6;
+export const discoveryTimeout = 55_000;
 const maxSearches = 2;
 
 export function discoverySettings() {
@@ -23,7 +25,13 @@ export function discoverySettings() {
   const model = getTextModel();
   const host = process.env.HOST_URL || process.env.NEXT_PUBLIC_HOST_URL;
   const origin = host ? new URL(host).origin : undefined;
-  return { catalogs, model, origin };
+  return {
+    catalogs,
+    model,
+    origin,
+    webSearch: process.env.CMS_DISCOVERY_WEB_SEARCH === "1",
+    searxng: process.env.CMS_DISCOVERY_SEARXNG_URL?.trim(),
+  };
 }
 
 export async function runDiscovery({
@@ -31,13 +39,19 @@ export async function runDiscovery({
   catalogs = [],
   model,
   origin,
-  signal = AbortSignal.timeout(55_000),
+  webSearch,
+  searxng,
+  maxSources = defaultSources,
+  signal = AbortSignal.timeout(discoveryTimeout),
   read = createReader(signal, origin),
 }: {
   existing: string[];
   catalogs?: string[];
   model?: LanguageModel;
   origin?: string;
+  webSearch?: boolean;
+  searxng?: string;
+  maxSources?: number;
   signal?: AbortSignal;
   read?: Read;
 }) {
@@ -46,8 +60,12 @@ export async function runDiscovery({
   const candidates = new Map<string, Candidate>();
   const tried = new Set<string>();
   const measurements: Measurement[] = [];
+  const samples = new Map<string, string>();
   const searches = new Set<Strategy>();
   let failedCatalogs = 0;
+  const failedEngines: string[] = [];
+  const webFound = new Set<string>();
+  const useWeb = !catalogs.length && !!((webSearch && model) || searxng);
   const skipped = new Set<string>();
   const canSearch = () => searches.size < (catalogs.length ? 1 : maxSearches);
   const pending = () =>
@@ -56,26 +74,38 @@ export async function runDiscovery({
     signal.aborted ||
     tried.size >= maxSources ||
     (!canSearch() && !pending().length);
+  // The CLI can extend deterministic measurement without extra model calls.
+  const agentDone = () => done() || tried.size >= defaultSources;
 
   async function search(strategy: Strategy) {
     if (!canSearch() || searches.has(strategy) || signal.aborted) return;
     searches.add(strategy);
-    try {
-      const { found, failed } = await discover(
-        read,
-        catalogs,
-        strategy,
-        visited,
-      );
-      failedCatalogs += failed;
-      for (const candidate of found) {
+    const [publication, web] = await Promise.all([
+      discover(read, catalogs, strategy, visited).catch(() => ({
+        found: [],
+        failed: 1,
+      })),
+      useWeb && searches.size === 1
+        ? discoverWeb(read, signal, webSearch ? model : undefined, searxng)
+        : undefined,
+    ]);
+    failedCatalogs += publication.failed + (web?.failed ?? 0);
+    if (web) failedEngines.push(...web.failedEngines);
+    const feeds = [publication.found, web?.found ?? []];
+    // Give web leads a share of even the smallest default measurement budget.
+    const length = Math.max(...feeds.map((f) => f.length));
+    for (let i = 0; i < length; i++) {
+      for (const feed of feeds) {
+        const candidate = feed[i];
+        if (!candidate) continue;
         const id = key(candidate.url);
         if (known.has(id)) {
           skipped.add(id);
-        } else if (!candidates.has(id)) candidates.set(id, candidate);
+        } else {
+          if (feed === web?.found) webFound.add(id);
+          if (!candidates.has(id)) candidates.set(id, candidate);
+        }
       }
-    } catch {
-      failedCatalogs++;
     }
   }
 
@@ -85,7 +115,9 @@ export async function runDiscovery({
     if (order === "newest") queue.reverse();
     const batch = queue.slice(0, Math.min(2, maxSources - tried.size));
     for (const item of batch) tried.add(item.url);
-    const results = await Promise.all(batch.map((item) => probe(item, read)));
+    const results = await Promise.all(
+      batch.map((item) => probe(item, read, (id) => samples.set(item.url, id))),
+    );
     measurements.push(...results);
     return results.map((m) => ({
       score: m.score,
@@ -99,7 +131,7 @@ export async function runDiscovery({
     searches: [...searches],
     canSearch: canSearch(),
     remaining: pending().length,
-    budget: maxSources - tried.size,
+    budget: Math.max(0, Math.min(maxSources, defaultSources) - tried.size),
     failedCatalogs,
     usable: measurements.filter((m) => m.eligible).length,
   });
@@ -109,7 +141,7 @@ export async function runDiscovery({
     // text, catalog URLs, titles, signed links or operator configuration.
     const agent = new ToolLoopAgent({
       model,
-      instructions: `Discover diverse MacCMS sources. Use search first. Measure a batch before broadening your search. If candidates fail, repeat, broaden with an unused search order and prioritize the new results. Use the budget. Stop when exhausted. Never make up measurements. ${catalogs.length ? "A single configured directory search is available." : "Up to two public GitHub searches are available."}`,
+      instructions: `Discover diverse MacCMS sources. Use search first. Measure a listed batch before broadening your search. If candidates fail, repeat, broaden with an unused search order and prioritize the new results. Use the budget. Stop when exhausted. Never make up measurements. ${catalogs.length ? "A single configured directory search is available." : "Up to two public GitHub searches are available."} ${useWeb ? "The first search also includes web results." : ""}`,
       tools: {
         search: tool({
           description:
@@ -134,7 +166,7 @@ export async function runDiscovery({
       maxRetries: 0,
       maxOutputTokens: 512,
       toolCallConcurrency: 1,
-      stopWhen: [isStepCount(5), done],
+      stopWhen: [isStepCount(5), agentDone],
       prepareStep: () => ({
         toolChoice: pending().length
           ? canSearch()
@@ -151,7 +183,7 @@ export async function runDiscovery({
     } catch {
       mode = "fallback";
     }
-    if (!done()) mode = "fallback";
+    if (!agentDone()) mode = "fallback";
   }
   // Deterministic coverage even without credentials, after a provider error
   // or when the model ends without calling tools. Budgets are shared.
@@ -164,19 +196,33 @@ export async function runDiscovery({
     }
   }
 
+  const leaders = new Map<string, string>();
+  const startup = (item: Measurement) =>
+    (item.error === null ? item.playback.startupMs : null) ??
+    Number.MAX_SAFE_INTEGER;
   return {
     measuredAt: new Date().toISOString(),
     mode,
     timedOut: signal.aborted,
     discovered: candidates.size,
+    webDiscovered: useWeb ? webFound.size : null,
+    failedEngines,
     skippedExisting: skipped.size,
     failedCatalogs,
-    results: measurements.sort(
-      (a, b) =>
-        Number(b.eligible) - Number(a.eligible) ||
-        b.score - a.score ||
-        a.url.localeCompare(b.url),
-    ),
+    results: measurements
+      .sort(
+        (a, b) =>
+          Number(b.eligible) - Number(a.eligible) ||
+          b.score - a.score ||
+          startup(a) - startup(b) ||
+          a.url.localeCompare(b.url),
+      )
+      .map((item) => {
+        const sample = samples.get(item.url);
+        const mirrorOf = sample && leaders.get(sample);
+        if (sample && !mirrorOf) leaders.set(sample, item.url);
+        return { ...item, mirrorOf: mirrorOf ?? null };
+      }),
   };
 }
 

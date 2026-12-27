@@ -10,9 +10,11 @@ import {
   publicAddress,
   publicUrl,
   type Read,
+  vettedAddresses,
 } from "./http";
 import { measurePlayback } from "./playback";
 import { probe } from "./probe";
+import { discoverWeb } from "./search";
 
 const url = "https://studio.fixture.org/api.php/provide/vod/";
 const candidate = { url, origin: "feed.fixture.org" };
@@ -69,6 +71,49 @@ test("published endpoint parsing rejects credentials, queries and non-API links"
   assert.equal(parsed.length, 1);
   assert.equal(parsed[0].url, url.slice(0, -1));
   assert.equal(extract(`${url}?token=x`, "feed").length, 0);
+  assert.equal(extract(`${url}at/xml`, "feed").length, 0);
+  assert.equal(extract(`${url}at/json\n${url}`, "feed").length, 1);
+  assert.equal(extract(`${url}at/json`, "feed")[0].url, `${url}at/json`);
+});
+
+test("Fake-IP fallback is opt-in and only pins validated public answers", async () => {
+  const addresses = (...ips: string[]) =>
+    ips.map((address) => ({ address, family: 4 }));
+  const fake = addresses("198.18.0.1", "198.19.255.254");
+  const safe = addresses("1.1.1.1");
+  let calls = 0;
+  const resolve = async () => {
+    calls++;
+    return safe;
+  };
+  await assert.rejects(vettedAddresses(fake), ProbeError);
+  assert.equal(await vettedAddresses(safe, resolve), safe);
+  for (const other of ["10.0.0.1", "1.1.1.1", "127.0.0.1", "198.20.0.1"]) {
+    await assert.rejects(
+      vettedAddresses([...fake, ...addresses(other)], resolve),
+      ProbeError,
+    );
+  }
+  assert.equal(calls, 0);
+  assert.equal(await vettedAddresses(fake, resolve), safe);
+  assert.equal(calls, 1);
+  for (const unsafe of [
+    [],
+    fake,
+    addresses("bad"),
+    addresses("1.1.1.1", "169.254.169.254"),
+  ]) {
+    await assert.rejects(
+      vettedAddresses(fake, async () => unsafe),
+      ProbeError,
+    );
+  }
+  await assert.rejects(
+    vettedAddresses(fake, async () => {
+      throw new Error("DNS unavailable");
+    }),
+    /DNS unavailable/,
+  );
 });
 
 test("public address policy rejects local, metadata, reserved, mapped and transition addresses", async () => {
@@ -339,4 +384,225 @@ test("cancelled runs and pre-existing URLs avoid unnecessary requests", async ()
   assert.equal(report.skippedExisting, 1);
   assert.equal(report.results.length, 0);
   assert.equal(calls, 0);
+});
+
+test("web search reads retrieved sources only, ignores generated links and cannot follow arbitrary schemes", async () => {
+  const calls: string[] = [];
+  const model = createOpenAI({
+    apiKey: "fixture",
+    baseURL: "https://model.fixture.org",
+    fetch: async (_request, options) => {
+      calls.push(String(options?.body));
+      return Response.json({
+        output: [
+          {
+            id: "ws_1",
+            type: "web_search_call",
+            status: "completed",
+            action: {
+              type: "search",
+              query: "MacCMS",
+              sources: [
+                catalog,
+                catalog,
+                "https://127.0.0.1/",
+                "file:///tmp",
+                `${url}?token=x`,
+              ].map((url) => ({ type: "url", url })),
+            },
+          },
+          {
+            id: "msg_1",
+            type: "message",
+            role: "assistant",
+            content: [
+              {
+                type: "output_text",
+                text: url.replace("studio", "made-up"),
+                annotations: [],
+              },
+            ],
+          },
+        ],
+      });
+    },
+  }).responses("gpt-6.1-terra");
+  const fetched: string[] = [];
+  const result = await discoverWeb(
+    async (u, kind) => {
+      fetched.push(u);
+      return read(u, kind);
+    },
+    new AbortController().signal,
+    model,
+  );
+  assert.equal(result.failed, 0);
+  assert.deepEqual(fetched, [catalog]);
+  assert.equal(calls.length, 1);
+  const body = JSON.parse(calls[0]);
+  assert.equal(body.max_tool_calls, 1);
+  assert.equal(body.store, false);
+  assert.match(calls[0], /api\.php\/provide\/vod/);
+  assert.equal(result.found.length, 1);
+  assert.equal(result.found[0].origin, "OpenAI · feed.fixture.org");
+  assert.doesNotMatch(JSON.stringify(result), /made-up|token/);
+});
+
+test("SearXNG merges public search results when GitHub fails and never searches configured catalogs", async () => {
+  const searxng = "https://search.fixture.org";
+  const requests: string[] = [];
+  const searchRead: Read = async (u, kind) => {
+    if (kind === "github") throw new ProbeError("http");
+    if (u.startsWith(searxng)) {
+      requests.push(u);
+      return data(u, {
+        results: [
+          { url, engines: ["bing", "baidu", "untrusted"] },
+          { url: catalog, engines: ["google"] },
+          {
+            url: "http://url/?q=opaque",
+            content: url.replace("studio", "snippet"),
+            engines: ["google"],
+          },
+          {
+            url: "https://unrelated.fixture.org/",
+            title: "Unrelated search result",
+          },
+          { url: "http://not-https.org/" },
+          { url: "https://user:pw@secret.org" },
+        ],
+        unresponsive_engines: [
+          ["baidu", "untrusted"],
+          ["untrusted", "details"],
+        ],
+      });
+    }
+    return read(u, kind);
+  };
+  const report = await runDiscovery({
+    existing: [],
+    searxng,
+    read: searchRead,
+  });
+  assert.equal(requests.length, 1);
+  const request = new URL(requests[0]);
+  assert.equal(request.pathname, "/search");
+  assert.equal(request.searchParams.get("engines"), "google,bing,baidu");
+  assert.equal(request.searchParams.get("format"), "json");
+  assert.match(
+    request.searchParams.get("q") ?? "",
+    /\/api\.php\/provide\/vod\//,
+  );
+  assert.equal(report.webDiscovered, 2);
+  assert.deepEqual(report.failedEngines, ["baidu"]);
+  assert.equal(report.results.length, 2);
+  assert.equal(report.results[0].eligible, true);
+  assert.doesNotMatch(JSON.stringify(report), /untrusted/);
+  const custom = await runDiscovery({
+    existing: [],
+    catalogs: [url],
+    searxng,
+    read: searchRead,
+  });
+  assert.equal(custom.webDiscovered, null);
+  assert.equal(requests.length, 1);
+});
+
+test("matching sample IDs, titles and streams mark mirrors while retaining per-domain speed", async () => {
+  const sources = [
+    url,
+    url.replace("studio", "mirror"),
+    url.replace("studio", "different"),
+  ];
+  const report = await runDiscovery({
+    existing: [],
+    catalogs: sources,
+    read: async (address, kind) => {
+      if (kind !== "api") return read(address, kind);
+      return data(address, {
+        ...detail,
+        list: Array.from({ length: 5 }, (_, i) => ({
+          ...video,
+          vod_id: i + 1,
+          vod_name: `title${i}`,
+          vod_play_url:
+            address.includes("different") && i === 1 ? "" : video.vod_play_url,
+        })),
+      });
+    },
+  });
+  assert.equal(report.results.filter((r) => r.eligible).length, 3);
+  const mirrors = report.results.filter((r) => r.mirrorOf);
+  assert.equal(mirrors.length, 1);
+  assert.equal(new Set([mirrors[0].url, mirrors[0].mirrorOf]).size, 2);
+  assert.deepEqual(
+    new Set([mirrors[0].url, mirrors[0].mirrorOf]),
+    new Set(sources.slice(0, 2)),
+  );
+  assert.doesNotMatch(JSON.stringify(report), /title0|secret|cdn\.fixture/);
+});
+
+test("web documents share a four-host cap, tolerate a failed provider and skip unrelated links", async () => {
+  const model = createOpenAI({
+    apiKey: "fixture",
+    baseURL: "https://model.fixture.org",
+    fetch: async () => new Response(null, { status: 403 }),
+  }).responses("gpt-6.1-terra");
+  const pages: string[] = [];
+  const result = await discoverWeb(
+    async (address, kind) => {
+      assert.equal(kind, "catalog");
+      if (new URL(address).hostname === "search.fixture.org")
+        return data(address, {
+          results: [
+            { url: "https://offtopic.fixture.org/", title: "no feeds here" },
+            { url: "https://host0.fixture.org/readme", title: "MacCMS" },
+            ...Array.from({ length: 10 }, (_, i) => ({
+              url: `https://host${i}.fixture.org/doc`,
+              title: "MacCMS",
+            })),
+          ],
+        });
+      pages.push(new URL(address).hostname);
+      return data(address, url);
+    },
+    new AbortController().signal,
+    model,
+    "https://search.fixture.org",
+  );
+  assert.deepEqual(result.failedEngines, ["OpenAI"]);
+  assert.equal(result.failed, 1);
+  assert.equal(result.found.length, 1);
+  assert.equal(pages.length, 4);
+  assert.equal(new Set(pages).size, 4);
+  assert.ok(!pages.includes("offtopic.fixture.org"));
+});
+
+test("extended measurement reuses the same bounded worker pool and honors odd limits", async () => {
+  let active = 0;
+  let peak = 0;
+  const report = await runDiscovery({
+    existing: [],
+    catalogs: [catalog],
+    maxSources: 9,
+    read: async (u, kind) => {
+      if (kind === "catalog")
+        return data(
+          u,
+          Array.from({ length: 15 }, (_, i) =>
+            url.replace("studio", `host${i}`),
+          ),
+        );
+      active++;
+      peak = Math.max(peak, active);
+      await Promise.resolve();
+      const result = await read(u, kind);
+      active--;
+      return result;
+    },
+  });
+  assert.equal(peak, 2);
+  assert.equal(report.discovered, 15);
+  assert.equal(report.results.length, 9);
+  assert.equal(report.results.filter((r) => r.mirrorOf).length, 0);
 });

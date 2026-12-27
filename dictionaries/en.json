@@ -171,9 +171,11 @@
         "fallback": "Agent interrupted. Rules took over."
       },
       "discovered": "New leads",
+      "webDiscovered": "Found via web search",
+      "mirrorOf": "Sampled titles, IDs and links match a possible mirror at",
       "measured": "Tested",
       "skipped": "Already listed",
-      "failedCatalogs": "Failed catalogs",
+      "failedCatalogs": "Failed searches or catalogs",
       "timeout": "Timed out. Partial results.",
       "empty": "No new leads. Try a different catalog.",
       "caveat": "Startup estimates include playlists and up to 64 KiB of the first segment, using the median of successful samples. Device and network affect first frame time. Review content manually even when sampled categories, titles and tags show no adult signals.",

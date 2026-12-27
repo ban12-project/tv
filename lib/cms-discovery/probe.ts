@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { z } from "zod";
 import { parseEpisodes } from "../adapters/util";
 import type { Candidate } from "./catalog";
@@ -100,7 +101,11 @@ function assessContent(pages: Page[], complete: boolean) {
   return { risk, signals: [...hits] } as const;
 }
 
-export async function probe(candidate: Candidate, read: Read) {
+export async function probe(
+  candidate: Candidate,
+  read: Read,
+  recordSample?: (id: string) => void,
+) {
   const start = performance.now();
   const pages: Page[] = [];
   let partial = false;
@@ -189,6 +194,19 @@ export async function probe(candidate: Candidate, read: Read) {
       playback.successful > 0 &&
       playback.corsPassed > 0 &&
       content.risk === "notSeen";
+    // Compare exact samples in this run only. Do not surface titles, media
+    // URLs or sample fingerprints, and don't assume tiny catalogs are mirrors.
+    if (eligible && recordSample && videos.length >= 5) {
+      const digest = createHash("sha256");
+      for (const item of videos.toSorted((a, b) =>
+        a.vod_id.localeCompare(b.vod_id),
+      )) {
+        digest.update(
+          JSON.stringify([item.vod_id, item.vod_name, item.vod_play_url]),
+        );
+      }
+      recordSample(digest.digest("hex"));
+    }
     const score = Math.round(
       (30 * playback.corsPassed) / Math.max(1, playback.attempted) +
         (playback.startupMs === null

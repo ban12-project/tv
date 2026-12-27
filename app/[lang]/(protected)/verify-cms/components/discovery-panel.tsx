@@ -118,6 +118,11 @@ export default function DiscoveryPanel({
               <span>
                 {t.discovered} {report.discovered}
               </span>
+              {report.webDiscovered != null && (
+                <span>
+                  {t.webDiscovered} {report.webDiscovered}
+                </span>
+              )}
               <span>
                 {t.measured} {report.results.length}
               </span>
@@ -127,6 +132,8 @@ export default function DiscoveryPanel({
               {report.failedCatalogs > 0 && (
                 <span>
                   {t.failedCatalogs} {report.failedCatalogs}
+                  {!!report.failedEngines?.length &&
+                    ` (${report.failedEngines.join(", ")})`}
                 </span>
               )}
               {report.timedOut && <span>{t.timeout}</span>}
@@ -173,6 +180,11 @@ export default function DiscoveryPanel({
                 <p className="text-xs text-muted-foreground break-all">
                   {result.url} · {result.origin}
                 </p>
+                {result.mirrorOf && (
+                  <p className="text-xs text-muted-foreground break-all">
+                    {t.mirrorOf} {new URL(result.mirrorOf).hostname}
+                  </p>
+                )}
               </div>
               {result.eligible && (
                 <Button

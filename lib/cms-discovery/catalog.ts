@@ -4,12 +4,15 @@ import { publicUrl, type Read } from "./http";
 export type Candidate = { url: string; origin: string };
 export const strategies = ["relevance", "updated", "stars"] as const;
 export type Strategy = (typeof strategies)[number];
+export const maxCatalogEntries = 80;
 
 export function endpoint(value: string) {
   try {
     const url = publicUrl(value);
     if (
-      !/^(?:\/[\w.-]+)*\/api\.php\/provide\/vod\/?$/i.test(url.pathname) ||
+      !/^(?:\/[\w.-]+)*\/api\.php\/provide\/vod(?:\/at\/json)?\/?$/i.test(
+        url.pathname,
+      ) ||
       url.href.includes("?") ||
       url.href.includes("#")
     )
@@ -22,7 +25,9 @@ export function endpoint(value: string) {
 
 export function key(url: string) {
   const href = URL.canParse(url) ? new URL(url).href : url;
-  return href.replace(/\/$/, "");
+  return href
+    .replace(/\/$/, "")
+    .replace(/(\/api\.php\/provide\/vod)\/at\/json$/i, "$1");
 }
 
 // Only consume literal published V10 endpoints, never infer a path from a host.
@@ -31,13 +36,13 @@ export function extract(text: string, origin: string) {
   const matches = text
     .replaceAll("\\/", "/")
     .matchAll(
-      /https:\/\/[\w.-]+(?::443)?(?:\/[\w.-]+)*\/api\.php\/provide\/vod\/?(?=$|[\s"'<>),，。\]}`|])/gi,
+      /https:\/\/[\w.-]+(?::443)?(?:\/[\w.-]+)*\/api\.php\/provide\/vod(?:\/at\/json)?\/?(?=$|[\s"'<>),，。\]}`|])/gi,
     );
   const result = new Map<string, Candidate>();
   for (const [match] of matches) {
     const url = endpoint(match);
     if (url) result.set(key(url), { url, origin });
-    if (result.size >= 40) break;
+    if (result.size >= maxCatalogEntries) break;
   }
   return Array.from(result.values());
 }
@@ -73,6 +78,14 @@ export async function discover(
     if (strategy !== "relevance") search.searchParams.set("sort", strategy);
     const response = await read(search.href, "github");
     const { items } = searchResult.parse(JSON.parse(response.body.toString()));
+    // Published source collections often contain many more feeds than app READMEs.
+    const collection = (name: string) =>
+      Number(
+        /(?:sources?|config|feeds?|catalog)(?:[-_.]|$)/i.test(
+          name.split("/")[1],
+        ),
+      );
+    items.sort((a, b) => collection(b.full_name) - collection(a.full_name));
     for (const { full_name } of items) {
       if (full_name.split("/").some((part) => part === "." || part === ".."))
         continue;
@@ -92,7 +105,7 @@ export async function discover(
     }),
   );
   // Interleave catalogs so one large collection cannot fill every probe slot.
-  for (let i = 0; i < 40; i++) {
+  for (let i = 0; i < maxCatalogEntries; i++) {
     for (const feed of feeds) {
       if (feed.status === "fulfilled" && feed.value[i])
         found.push(feed.value[i]);
