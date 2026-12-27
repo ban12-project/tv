@@ -157,6 +157,66 @@
     "thought-seconds": "师爷琢磨了 {seconds} 秒"
   },
   "verify-cms": {
+    "discovery": {
+      "title": "片源侦察",
+      "description": "派人去探探路。只填候选，核实授权和内容后再插旗。",
+      "run": "出发探路",
+      "loading": "马蹄哒哒，正在探路…",
+      "unauthorized": "衙门不认，先验明正身。",
+      "busy": "探子刚出发，等一分钟再来。",
+      "failed": "没接上头，请检查目录和服务配置。",
+      "mode": {
+        "agent": "智能侦察",
+        "rules": "规则抽测",
+        "fallback": "智能侦察中断，已改用规则抽测"
+      },
+      "discovered": "新线索",
+      "webDiscovered": "其中网页搜索命中",
+      "mirrorOf": "抽样片名、编号和播放链接完全相同，疑似镜像站",
+      "measured": "已测",
+      "skipped": "已登记，跳过",
+      "failedCatalogs": "搜索或目录读取失败",
+      "timeout": "已超时，仅显示本轮结果",
+      "empty": "这回没找到新山头，换个目录再试。",
+      "caveat": "起播估时从请求清单算到读完首个分片的前 64 KiB，取成功样本中位数。实际首帧还受设备和网络影响。成人内容只查分类、片名和标签，抽样未发现仍需复核。",
+      "score": "评分",
+      "risk": {
+        "detected": "命中成人标记",
+        "suspected": "疑似成人内容",
+        "notSeen": "抽样未见成人标记",
+        "unknown": "分级证据不足"
+      },
+      "signal": {
+        "category": "分类命中",
+        "title": "片名命中",
+        "tag": "标签命中"
+      },
+      "total": "片库自报总量",
+      "titles": "去重片名 / 样本",
+      "categories": "分类数",
+      "hls": "有 HLS / 样本",
+      "api": "详情接口",
+      "startup": "起播估时",
+      "speed": "分片有效速率",
+      "cors": "跨域通过 / 抽测",
+      "ms": "毫秒",
+      "kbps": "kbps",
+      "na": "—",
+      "incompatible": "详情缺字段，网站无法解析。",
+      "partial": "目录抽样不完整。",
+      "corsWarning": "部分媒体未通过跨域检查。",
+      "prefill": "填入下方表单",
+      "added": "已登记",
+      "errors": {
+        "blocked": "目标地址不符合公网访问规则。",
+        "oversize": "响应超过大小限制。",
+        "http": "上游响应异常。",
+        "invalid": "接口或播放数据无效。",
+        "unsupported": "暂不支持这种播放格式。",
+        "network": "连接失败。",
+        "timeout": "请求超时。"
+      }
+    },
     "title": "山头码头",
     "description": "在这儿登记 MAC CMS 山头，片源从哪儿来，师爷心里得有数。",
     "name": "名号",

@@ -1,3 +1,4 @@
+import { createOpenAI } from "@ai-sdk/openai";
 import { createOpenAICompatible } from "@ai-sdk/openai-compatible";
 
 const workersAI = createOpenAICompatible({
@@ -7,11 +8,18 @@ const workersAI = createOpenAICompatible({
   includeUsage: true,
 });
 
-const openai = createOpenAICompatible({
-  name: "openai",
-  baseURL: "https://router.ban12.com/v1",
-  apiKey: process.env.OPENAI_API_KEY,
-  includeUsage: true,
-});
+// Keep this project's official OpenAI key separate from legacy router credentials.
+export function getTextModel() {
+  const apiKey = process.env.TV_OPENAI_API_KEY?.trim();
+  if (!apiKey) return undefined;
+  return createOpenAI({
+    baseURL: "https://api.openai.com/v1",
+    apiKey,
+  }).responses("gpt-6.1-terra");
+}
 
-export { openai, workersAI };
+export const textProviderOptions = {
+  openai: { store: false, reasoningEffort: "none" },
+} as const;
+
+export { workersAI };

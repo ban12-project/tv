@@ -5,11 +5,6 @@ import { customAlphabet } from "nanoid";
 
 const EMBEDDING_MODEL_ID = "@cf/qwen/qwen3-embedding-0.6b";
 const EMBEDDING_DIMENSIONS = 1024;
-const embeddingProviderOptions = {
-  "workers-ai": {
-    dimensions: EMBEDDING_DIMENSIONS,
-  },
-} as const;
 
 type Resource = {
   id: string;
@@ -86,7 +81,7 @@ async function main() {
     const result = await embedMany({
       model: embeddingModel,
       values: chunks,
-      providerOptions: embeddingProviderOptions,
+      dimensions: EMBEDDING_DIMENSIONS,
     });
 
     for (const [index, embedding] of result.embeddings.entries()) {

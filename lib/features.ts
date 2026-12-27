@@ -42,7 +42,7 @@ export function hasDoubanTop250() {
 export function hasChatbot() {
   return (
     hasAuth() &&
-    hasValue(process.env.OPENAI_API_KEY) &&
+    hasValue(process.env.TV_OPENAI_API_KEY) &&
     hasValue(process.env.CF_AIG_TOKEN) &&
     hasValue(process.env.CLOUDFLARE_ACCOUNT_ID)
   );
@@ -50,6 +50,10 @@ export function hasChatbot() {
 
 export function hasCmsAdmin() {
   return hasDatabase() && hasAuth();
+}
+
+export function hasCmsDiscovery() {
+  return hasCmsAdmin() && process.env.CMS_DISCOVERY_ENABLED === "1";
 }
 
 export function parseEnvCmsSources(): EnvCmsSource[] {

@@ -74,7 +74,7 @@ CI reads `.node-version`; update the Docker image version alongside it.
 
    **Optional feature flags:**
    - Douban Top 250: `SUPABASE_ENDPOINT` and `SUPABASE_ANON_KEY`
-   - Chatbot: `OPENAI_API_KEY`, `CF_AIG_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID` plus full database/auth mode
+   - Chatbot: `TV_OPENAI_API_KEY`, `CF_AIG_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID` plus full database/auth mode
 
 4. **Database Setup (only for full database/auth mode):**
    ```bash
@@ -85,6 +85,75 @@ CI reads `.node-version`; update the Docker image version alongside it.
    ```bash
    pnpm dev
    ```
+
+## MacCMS source discovery
+
+Run `pnpm --silent cms:discover` to print a JSON report. The CLI reads the
+project's environment files, skips URLs in `MAC_CMS_SOURCES` and never writes
+to the database or environment. Review the `proposals` array before appending
+approved entries to `MAC_CMS_SOURCES`. An exit code of 1 means no catalog could
+be measured or the configuration failed.
+
+- Put a project key with Responses write access in `TV_OPENAI_API_KEY` in
+  `.env.local` or your server secret store. Discovery and chat use GPT-6.1 Terra
+  directly through OpenAI Responses with storage disabled. The previous router's
+  `OPENAI_API_KEY` is no longer used. Chat still needs Cloudflare embeddings.
+- The AI SDK 7 agent chooses catalog search order and which batch to sample next.
+  The planner receives counts, scores and status codes only. `--no-ai` or an
+  absent key disables both the planner and OpenAI web search. A model failure
+  falls back to the same bounded probes.
+- By default the agent searches public GitHub READMEs for published HTTPS
+  `/api.php/provide/vod/` and `/api.php/provide/vod/at/json` URLs. Both forms
+  share one probe slot per base endpoint. Only use feeds you have permission
+  to access. Credentials, query strings and fragments disqualify API endpoints.
+- Set `CMS_DISCOVERY_WEB_SEARCH=1` to add one billable OpenAI web search for
+  published MacCMS directories. The search uses a fixed query. Only retrieved
+  source links are considered. Generated text is ignored.
+- Set `CMS_DISCOVERY_SEARXNG_URL` to the public HTTPS base URL of your
+  [SearXNG instance](https://docs.searxng.org/dev/search_api.html) with JSON
+  enabled to also query Google, Bing and Baidu. This works with `--no-ai`.
+  Search snippets must contain a complete URL to contribute a direct endpoint.
+  The two search providers share a limit of four additional web documents.
+  `webDiscovered` counts new candidates matched by search, including overlap
+  with GitHub. Check `failedEngines` for partial outages.
+- To use your own sources exclusively, set `CMS_DISCOVERY_CATALOGS` to a JSON
+  array of 1–4 HTTPS catalogs (plain text, Markdown or JSON) or direct endpoints.
+  This replaces both GitHub and web searches.
+- For database mode, set `CMS_DISCOVERY_ENABLED=1` to let registered users run
+  discovery from `/zh/verify-cms` or `/en/verify-cms`. This skips the current
+  database URLs. The selection button fills the existing form. Check rights
+  and content before saving. Publishing to the sitemap remains a separate choice.
+- The panel and default CLI run allow five planner steps, two GitHub searches,
+  six new sources and 55 seconds. Two sources can be measured concurrently.
+  For larger samples, run `pnpm --silent cms:discover --limit=80`. The CLI
+  accepts 1–80 probes and allows 55 seconds per six sources, rounding up.
+  Additional probes use the same rules without extra planner calls.
+  The panel permits one start per minute per server instance. Use provider
+  spending limits for deployments with multiple instances.
+- Catalog, API, redirect and media hosts must resolve to public addresses.
+  For a local Fake-IP proxy, set `CMS_DISCOVERY_DOH=1` in `.env.local`.
+  Only when every system answer belongs to `198.18.0.0/15`, the probe sends
+  the hostname to [Google Public DNS](https://developers.google.com/speed/public-dns/docs/doh/json)
+  over HTTPS and connects to validated public IPv4 addresses. Mixed or private
+  answers stay blocked. System DNS and proxy settings remain unchanged.
+
+The report separates the source's declared total from sampled titles, categories,
+years and HLS coverage. It inspects category listings, titles and tags on the
+first and middle pages. Detected, suspected or unknown adult risk prevents media
+requests and prefill. A negative sample cannot certify the full catalog.
+
+For up to three distinct HLS URLs, the probe reads playlists and at most 64 KiB
+of the first media segment, checks TS or fragmented MP4 signatures, and reports
+median elapsed time and effective kbps from the server. These estimates exclude
+client buffering and decoding. Encrypted and byte-range playlists are marked
+unsupported. Configure `HOST_URL` for the site's CORS check. Only compatible
+feeds with at least one successful cross-origin playback probe can be selected.
+Eligible feeds with identical sampled IDs, titles and playback URLs (at least
+five entries) are flagged as possible mirrors in `mirrorOf`. The CLI keeps
+their separate measurements and proposes only the highest-ranked one.
+The 100-point score weights playback success and startup (50), HLS coverage
+(15), sampled diversity (25), reported size (5) and API latency (5).
+Run `pnpm test:cms` for the offline discovery and provider tests.
 
 ## Manual Deployment
 

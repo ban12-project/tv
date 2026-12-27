@@ -28,3 +28,6 @@ jobs:
 
       - name: Lint
         run: pnpm check
+
+      - name: Test MacCMS discovery offline
+        run: pnpm test:cms

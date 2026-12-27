@@ -157,6 +157,66 @@
     "thought-seconds": "Thought for {seconds} seconds"
   },
   "verify-cms": {
+    "discovery": {
+      "title": "Source reconnaissance",
+      "description": "Find new MacCMS feeds. Check rights and content before adding a candidate.",
+      "run": "Find sources",
+      "loading": "Scanning the airwaves…",
+      "unauthorized": "Access denied. Registered agents only.",
+      "busy": "A scan just started. Try again in a minute.",
+      "failed": "Scan failed. Check the catalog and service settings.",
+      "mode": {
+        "agent": "AI agent",
+        "rules": "Rules only",
+        "fallback": "Agent interrupted. Rules took over."
+      },
+      "discovered": "New leads",
+      "webDiscovered": "Found via web search",
+      "mirrorOf": "Sampled titles, IDs and links match a possible mirror at",
+      "measured": "Tested",
+      "skipped": "Already listed",
+      "failedCatalogs": "Failed searches or catalogs",
+      "timeout": "Timed out. Partial results.",
+      "empty": "No new leads. Try a different catalog.",
+      "caveat": "Startup estimates include playlists and up to 64 KiB of the first segment, using the median of successful samples. Device and network affect first frame time. Review content manually even when sampled categories, titles and tags show no adult signals.",
+      "score": "Score",
+      "risk": {
+        "detected": "Adult signal detected",
+        "suspected": "Possible adult content",
+        "notSeen": "No adult signals in sample",
+        "unknown": "Insufficient evidence"
+      },
+      "signal": {
+        "category": "Category match",
+        "title": "Title match",
+        "tag": "Tag match"
+      },
+      "total": "Reported titles",
+      "titles": "Unique / sample",
+      "categories": "Categories",
+      "hls": "HLS / sample",
+      "api": "Detail API",
+      "startup": "Est. startup",
+      "speed": "Segment rate",
+      "cors": "CORS / probes",
+      "ms": "ms",
+      "kbps": "kbps",
+      "na": "—",
+      "incompatible": "Missing fields required by the player.",
+      "partial": "Incomplete catalog sample.",
+      "corsWarning": "Some media failed the cross-origin check.",
+      "prefill": "Fill form below",
+      "added": "Already listed",
+      "errors": {
+        "blocked": "Public address check failed.",
+        "oversize": "Response over the size limit.",
+        "http": "Unexpected HTTP status.",
+        "invalid": "Invalid catalog or stream data.",
+        "unsupported": "Unsupported playback format.",
+        "network": "Connection failed.",
+        "timeout": "Request timed out."
+      }
+    },
     "title": "API Sources",
     "description": "Manage MAC CMS API sources for video content.",
     "name": "Name",
