@@ -71,6 +71,10 @@
     }
   },
   "watch": {
+    "play-title": "Play",
+    "start-series": "Play episode 1",
+    "all-episodes": "All episodes",
+    "title-details": "Title details",
     "episode-number": "Episode {number}",
     "source-label": "Select Frequency",
     "episode-list": "Mission Logs",

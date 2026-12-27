@@ -71,6 +71,10 @@
     }
   },
   "watch": {
+    "play-title": "立即播放",
+    "start-series": "从第 1 集看起",
+    "all-episodes": "全部剧集",
+    "title-details": "影片详情",
     "episode-number": "第 {number} 集",
     "source-label": "选择码头",
     "episode-list": "戏骨切磋 (选集)",

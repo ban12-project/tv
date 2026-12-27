@@ -30,6 +30,8 @@ test("robots and sitemap respect the deployment access mode", async ({
   );
   const paths = [
     "",
+    "/watch/fixture/1001",
+    "/watch/fixture/1002",
     "/watch/fixture/1001/1",
     "/watch/fixture/1002/1",
     "/watch/fixture/1002/2",
@@ -128,11 +130,104 @@ test("links in the HTML lead from the home page to every episode", async ({
   for (const lang of ["en", "zh"]) {
     const home = await (await request.get(`/${lang}`)).text();
     const series = `/${lang}/watch/fixture/1002`;
-    expect(home).toContain(`href="${series}/1"`);
+    expect(home).toContain(`href="${series}"`);
+    const details = await (await request.get(series)).text();
+    expect(details).toContain(`href="${series}/1"`);
+    expect(details).toContain(`href="${series}/2"`);
     const first = await (await request.get(`${series}/1`)).text();
     expect(first).toContain(`href="${series}/2"`);
+    expect(first).toContain(`href="${series}"`);
     const search = await (await request.get(`/${lang}?q=dispatch`)).text();
     expect(search).toContain('name="robots" content="noindex, follow"');
     expect(home).not.toContain('name="robots" content="noindex');
   }
+});
+
+test("private deployments keep titles, players and video maps closed", async ({
+  request,
+}) => {
+  for (const path of [
+    "/video-sitemap.xml",
+    "/video-sitemap.xml?part=0",
+    "/video-sitemap.xml?part=-1",
+  ]) {
+    // The public fixture also lacks a verified thumbnail host and a database.
+    const response = await request.get(path, { maxRedirects: 0 });
+    expect(response.status()).toBe(404);
+    expect(await response.text()).not.toContain("fixture");
+  }
+  if (isPublic) return;
+  for (const path of ["/en/watch/fixture/1002", "/zh/player/fixture/1002/1"]) {
+    const response = await request.get(path, { maxRedirects: 0 });
+    expect(response.headers().location).toContain("/sign-in");
+    expect(await response.text()).not.toContain("ECheng Dispatch");
+  }
+});
+
+test("localized title pages have canonical metadata, cast and crawlable episode links", async ({
+  request,
+  baseURL,
+}) => {
+  test.skip(!isPublic);
+  for (const lang of ["zh", "en"]) {
+    const path = `/${lang}/watch/fixture/1002`;
+    const html = await (await request.get(path)).text();
+    for (const value of [
+      `rel="canonical" href="${baseURL}${path}"`,
+      `"@type":"TVSeries"`,
+      `"numberOfEpisodes":2`,
+      "2026",
+      "Fixture Bureau",
+      "Agent One",
+      "Agent Two",
+      "A fixture series for route coverage.",
+      `href="${path}/2"`,
+    ]) {
+      expect(html).toContain(value);
+    }
+    expect(html).not.toContain(".m3u8");
+  }
+  const movie = await (await request.get("/en/watch/fixture/1001")).text();
+  expect(movie).toContain('"@type":"Movie"');
+  expect(movie).toContain('href="/en/watch/fixture/1001/1"');
+  for (const path of [
+    "/en/watch/removed/1002",
+    "/zh/watch/fixture/1001,1002",
+    "/en/player/fixture/1002/3",
+  ]) {
+    const r = await request.get(path);
+    const html = await r.text();
+    expect(html).not.toContain(".m3u8");
+    if (r.status() !== 404)
+      expect(html).toContain('name="robots" content="noindex');
+  }
+});
+
+test("title navigation fits mobile and desktop and the separate player selects the requested episode", async ({
+  page,
+}) => {
+  test.skip(!isPublic);
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 850 });
+    await page.goto("/zh/watch/fixture/1002");
+    await expect(
+      page.getByRole("heading", { name: "ECheng Dispatch" }),
+    ).toBeVisible();
+    await expect(
+      page.locator('a[href="/zh/watch/fixture/1002/2"]'),
+    ).toBeVisible();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth),
+    ).toBeLessThanOrEqual(width);
+  }
+  const player = await page.goto("/en/player/fixture/1002/2");
+  expect(player?.status()).toBe(200);
+  await expect(page.locator("video")).toBeAttached();
+  await expect(page.locator("link[rel=canonical]")).toHaveAttribute(
+    "href",
+    /\/en\/watch\/fixture\/1002\/2$/,
+  );
+  const html = await player?.text();
+  expect(html).toContain("dispatch-2.m3u8");
+  expect(html).not.toContain("dispatch-1.m3u8");
 });

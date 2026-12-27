@@ -138,6 +138,10 @@ export class MacCMSAdapter implements VideoSourceAdapter {
   private mapToVideo = (item: MacCMSVideo): Video => {
     const episodes = parseEpisodes(item.vod_play_url);
     const type = getType(item);
+    const image =
+      typeof item.vod_pic === "string"
+        ? item.vod_pic.replace(/^http:\/\//i, "https://")
+        : "";
     const contentProfile = inferContentProfile({
       title: item.vod_name,
       genre: [item.type_name],
@@ -160,11 +164,13 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       type,
       genre: [item.type_name],
       year: item.vod_year,
+      duration:
+        typeof item.vod_duration === "string" ? item.vod_duration : undefined,
       description: item.vod_content
         ? item.vod_content.replace(/<[^>]*>/g, "").trim()
         : "", // Remove HTML tags
-      image: item.vod_pic.replace(/^http:\/\//i, "https://"),
-      backgroundImage: item.vod_pic.replace(/^http:\/\//i, "https://"), // Fallback
+      image,
+      backgroundImage: image,
       director: item.vod_director,
       cast: item.vod_actor ? item.vod_actor.split(",") : [],
       vod_play_url: item.vod_play_url.replace(/^http:\/\//i, "https://"),
@@ -268,8 +274,12 @@ export class MacCMSAdapter implements VideoSourceAdapter {
    * Fetches details for a specific video ID.
    * @param id The video ID
    */
-  async getDetails(id: string): Promise<Video | null> {
-    const response = await this.fetchAPI({ ac: "detail", ids: id });
+  async getDetails(
+    id: string,
+    _sourceId?: string,
+    signal?: AbortSignal,
+  ): Promise<Video | null> {
+    const response = await this.fetchAPI({ ac: "detail", ids: id }, signal);
     if (response.list && response.list.length > 0) {
       return this.mapToVideo(response.list[0]);
     }

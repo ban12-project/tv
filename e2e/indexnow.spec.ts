@@ -44,7 +44,12 @@ test.describe("IndexNow", () => {
       host: "tv.example.com",
       key: fixtureKey,
       keyLocation: `${origin}/indexnow-key.txt`,
-      urlList: [`${origin}/en${episode}`, `${origin}/zh${episode}`],
+      urlList: [
+        `${origin}/en${episode}`,
+        `${origin}/zh${episode}`,
+        `${origin}/en/watch/source-1/1002`,
+        `${origin}/zh/watch/source-1/1002`,
+      ],
     });
   });
 

@@ -48,7 +48,12 @@ export async function notifyIndexNow(paths: string[]): Promise<boolean> {
   }
 
   const { key, host, origin } = config;
-  const urlList = unique.flatMap((path) =>
+  const titles = new Set(
+    unique.map((path) => path.slice(0, path.lastIndexOf("/"))),
+  );
+  if ((unique.length + titles.size) * i18n.locales.length > maxUrls)
+    return false;
+  const urlList = [...unique, ...titles].flatMap((path) =>
     i18n.locales.map((lang) => `${origin}/${lang}${path}`),
   );
   try {
