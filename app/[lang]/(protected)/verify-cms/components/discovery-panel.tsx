@@ -50,6 +50,13 @@ function Metrics({ result, labels }: { result: Measurement; labels: Labels }) {
         ))}
       </dl>
       <div className="flex flex-wrap gap-2 text-xs text-muted-foreground">
+        {(catalog.excludedCategories > 0 || catalog.excluded > 0) && (
+          <span>
+            {labels.excludedCategories} {catalog.excludedCategories} ·{" "}
+            {labels.excluded} {catalog.excluded}/{catalog.reviewed}
+          </span>
+        )}
+        {!catalog.sampled && <span>{labels.noSample}</span>}
         {!result.compatible && <span>{labels.incompatible}</span>}
         {catalog.partial && <span>{labels.partial}</span>}
         {playback.successful > playback.corsPassed && (
@@ -125,6 +132,10 @@ export default function DiscoveryPanel({
               )}
               <span>
                 {t.measured} {report.results.length}
+              </span>
+              <span>
+                {t.eligible}{" "}
+                {report.results.filter((row) => row.eligible).length}
               </span>
               <span>
                 {t.skipped} {report.skippedExisting}

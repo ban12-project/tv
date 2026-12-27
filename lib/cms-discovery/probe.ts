@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { createContentFilter } from "../adapters/content-filter";
 import { parseEpisodes } from "../adapters/util";
 import type { Candidate } from "./catalog";
 import { errorCode, ProbeError, type Read } from "./http";
@@ -9,12 +10,17 @@ const count = z
   .union([z.number(), z.string().regex(/^\d+$/)])
   .transform(Number)
   .pipe(z.number().int().nonnegative());
-const video = z.object({
+const category = z.object({
+  type_id: count.nullish(),
+  type_pid: count.nullish(),
+  type_name: z.string().nullish(),
+});
+const video = category.extend({
+  type_id_1: count.nullish(),
   vod_id: z
     .union([z.number().int().positive(), z.string().regex(/^[1-9]\d{0,19}$/)])
     .transform(String),
   vod_name: z.string().trim().min(1),
-  type_name: z.string().nullish(),
   vod_class: z.string().nullish(),
   vod_tag: z.string().nullish(),
   vod_year: z.union([z.string(), z.number()]).nullish(),
@@ -30,7 +36,7 @@ const page = z.object({
   pagecount: count.optional(),
   list: z.array(video).max(500),
   class: z
-    .array(z.object({ type_name: z.string() }))
+    .array(category.extend({ type_name: z.string() }))
     .max(1000)
     .optional(),
 });
@@ -50,55 +56,12 @@ async function fetchPage(
   }
 }
 
-function assessContent(pages: Page[], complete: boolean) {
-  const hits = new Set<"category" | "title" | "tag">();
-  let strong = false;
-  const inspect = (
-    field: "category" | "title" | "tag",
-    value?: string | null,
-  ) => {
-    if (!value) return;
-    const text = value
-      .normalize("NFKC")
-      .replace(/<[^<>]*>/g, "")
-      .replace(/[\s·_\u200b]+/g, "");
-    if (
-      /色情|成人视频|成人影片|成人电影|成人片|成人专区|成人动漫|成人情色|无码|無碼|有码|有碼|三级片|三級片|里番|AV女优|AV女優|女优系列|国产AV|日本AV|日韩AV|歐美AV|成人電影|成人專區|成人動畫|成人向|porn|hentai|xxx|javhd/i.test(
-        text,
-      )
-    ) {
-      strong = true;
-      hits.add(field);
-    } else if (
-      /伦理|倫理|情色|福利姬|写真|寫真|裸聊|18禁|18\+|R-?18|限制级|限制級|adult|^AV$|^成人$|^成人類$|^三级$|^三級$/i.test(
-        text,
-      )
-    ) {
-      hits.add(field);
-    }
-  };
-  for (const data of pages) {
-    for (const item of data.class ?? []) inspect("category", item.type_name);
-    for (const item of data.list) {
-      inspect("category", item.type_name);
-      inspect("title", item.vod_name);
-      inspect("tag", item.vod_class);
-      inspect("tag", item.vod_tag);
-    }
-  }
-  const hasCategories = pages.some(
-    (p) =>
-      p.class?.some((c) => c.type_name.trim()) ||
-      p.list.some((v) => v.type_name?.trim()),
-  );
-  const risk = strong
-    ? "detected"
-    : hits.size
-      ? "suspected"
-      : complete && hasCategories
-        ? "notSeen"
-        : "unknown";
-  return { risk, signals: [...hits] } as const;
+function inspect(pages: Page[], complete: boolean) {
+  const categories = pages.flatMap((p) => p.class ?? []);
+  const rows = pages.flatMap((p) => p.list);
+  const filter = createContentFilter(categories);
+  const content = filter.summarize(rows, complete);
+  return { categories, rows, filter, content };
 }
 
 export async function probe(
@@ -140,12 +103,29 @@ export async function probe(
         partial = true;
       }
     }
-    const content = assessContent(pages, !partial);
-    const videos = [...new Map(details.map((v) => [v.vod_id, v])).values()];
+    // ID-bearing feeds need the same category table used by the adapter.
+    if (
+      details.some((v) => v.type_id || v.type_id_1 || v.type_pid) &&
+      !pages.some((p) => p.class?.length)
+    )
+      partial = true;
+    const {
+      categories: classes,
+      rows,
+      filter,
+      content,
+    } = inspect(pages, !partial);
+    const unique = new Map(details.map((v) => [v.vod_id, v]));
+    // An excluded listing must not return under a friendlier label in detail.
+    const rejected = new Set(
+      rows.filter((v) => !filter.allows(v)).map((v) => v.vod_id),
+    );
+    const videos = [...unique.values()].filter((v) => !rejected.has(v.vod_id));
     const categories = new Set(
-      pages
-        .flatMap((p) => (p.class ?? []).map((c) => c.type_name.trim()))
-        .filter(Boolean),
+      classes.filter(filter.allows).map((c) => c.type_name.trim()),
+    );
+    const excludedCategories = new Set(
+      classes.filter((c) => !filter.allows(c)).map((c) => c.type_name.trim()),
     );
     const titles = new Set<string>();
     const years = new Set<number>();
@@ -174,12 +154,12 @@ export async function probe(
       urls.length <= 3
         ? urls
         : [urls[0], urls[Math.floor(urls.length / 2)], urls[urls.length - 1]];
-    const playback = await measurePlayback(
-      read,
-      content.risk === "notSeen" ? sample : [],
-    );
+    const playback = await measurePlayback(read, partial ? [] : sample);
     const catalog = {
       reportedTotal: first.total ?? pages[0]?.total ?? null,
+      reviewed: unique.size,
+      excluded: unique.size - videos.length,
+      excludedCategories: excludedCategories.size,
       sampled: videos.length,
       uniqueTitles: titles.size,
       categories: categories.size,
@@ -188,12 +168,12 @@ export async function probe(
       partial,
     };
     // The adapter calls .replace() on every detail row, including non-HLS rows.
-    const compatible = details.every((v) => typeof v.vod_play_url === "string");
+    const compatible = videos.every((v) => typeof v.vod_play_url === "string");
     const eligible =
       compatible &&
       playback.successful > 0 &&
       playback.corsPassed > 0 &&
-      content.risk === "notSeen";
+      !partial;
     // Compare exact samples in this run only. Do not surface titles, media
     // URLs or sample fingerprints, and don't assume tiny catalogs are mirrors.
     if (eligible && recordSample && videos.length >= 5) {
@@ -207,18 +187,20 @@ export async function probe(
       }
       recordSample(digest.digest("hex"));
     }
-    const score = Math.round(
-      (30 * playback.corsPassed) / Math.max(1, playback.attempted) +
-        (playback.startupMs === null
-          ? 0
-          : 20 / (1 + playback.startupMs / 1500)) +
-        (15 * hlsTitles) / videos.length +
-        10 * Math.min(1, titles.size / 30) +
-        10 * Math.min(1, categories.size / 15) +
-        5 * Math.min(1, years.size / 5) +
-        5 * Math.min(1, Math.log10((catalog.reportedTotal ?? 0) + 1) / 5) +
-        5 / (1 + apiMs / 800),
-    );
+    const score = !videos.length
+      ? 0
+      : Math.round(
+          (30 * playback.corsPassed) / Math.max(1, playback.attempted) +
+            (playback.startupMs === null
+              ? 0
+              : 20 / (1 + playback.startupMs / 1500)) +
+            (15 * hlsTitles) / videos.length +
+            10 * Math.min(1, titles.size / 30) +
+            10 * Math.min(1, categories.size / 15) +
+            5 * Math.min(1, years.size / 5) +
+            5 * Math.min(1, Math.log10((catalog.reportedTotal ?? 0) + 1) / 5) +
+            5 / (1 + apiMs / 800),
+        );
     return {
       ...candidate,
       apiMs,
@@ -236,7 +218,7 @@ export async function probe(
       error: errorCode(error),
       eligible: false,
       score: 0,
-      content: assessContent(pages, false),
+      content: inspect(pages, false).content,
       elapsedMs: Math.round(performance.now() - start),
     };
   }

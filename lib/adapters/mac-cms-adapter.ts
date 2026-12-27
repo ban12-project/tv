@@ -1,5 +1,6 @@
 import { inferContentProfile } from "@/lib/content-profile";
 import { catalogMetadata } from "./catalog-metadata";
+import { createContentFilter, type SourceCategory } from "./content-filter";
 import type {
   MacCMSListParams,
   MacCMSVideo,
@@ -21,11 +22,17 @@ interface MacCMSResponse {
   limit: number | string;
   total: number | string;
   list: MacCMSVideo[];
-  class?: MacCMSCategory[]; // Categories are often returned when ac=list
+  class?: SourceCategory[];
 }
 
 const CATALOG_PAGE_SIZE = 20;
 const MAX_EPISODES = 2000;
+const namedTypes = createContentFilter([]);
+type Filter = ReturnType<typeof createContentFilter>;
+const categoryCache = new Map<
+  string,
+  { expires: number; filter: Promise<Filter | null> }
+>();
 
 function pageNumber(value: unknown) {
   const n =
@@ -99,6 +106,41 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     this.baseUrl = baseUrl;
     this.id = id;
     this.name = name;
+  }
+
+  // Category IDs and their parents are specific to each CMS. Share a short
+  // lookup across concurrent searches, detail pages and catalog syncs.
+  private async categoryFilter(
+    rows: MacCMSVideo[],
+    categories?: SourceCategory[],
+  ) {
+    if (Array.isArray(categories) && categories.length)
+      return createContentFilter(categories);
+    if (!rows.some((row) => row?.type_id || row?.type_id_1 || row?.type_pid))
+      return namedTypes;
+    const cached = categoryCache.get(this.baseUrl);
+    if (cached && cached.expires > Date.now()) return cached.filter;
+    const filter = this.fetchAPI(
+      { ac: "list", pg: "1", pagesize: "1" },
+      AbortSignal.timeout(4000),
+    ).then((response) => {
+      if (
+        Number(response?.code) !== 1 ||
+        !Array.isArray(response.class) ||
+        !response.class.length
+      )
+        return null;
+      return createContentFilter(response.class);
+    });
+    if (categoryCache.size >= 128) {
+      const oldest = categoryCache.keys().next().value;
+      if (oldest) categoryCache.delete(oldest);
+    }
+    categoryCache.set(this.baseUrl, { expires: Date.now() + 300_000, filter });
+    const result = await filter;
+    if (!result && categoryCache.get(this.baseUrl)?.filter === filter)
+      categoryCache.delete(this.baseUrl);
+    return result;
   }
 
   /**
@@ -203,7 +245,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
 
     const response = await this.fetchAPI(apiParams);
 
-    if (!response.list) {
+    if (!Array.isArray(response?.list)) {
       return {
         videos: [],
         total: 0,
@@ -212,8 +254,11 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       };
     }
 
+    const filter = await this.categoryFilter(response.list, response.class);
     return {
-      videos: response.list.map(this.mapToVideo),
+      videos: filter
+        ? response.list.filter(filter.allows).map(this.mapToVideo)
+        : [],
       total: Number(response.total),
       page: Number(response.page),
       limit: Number(response.limit),
@@ -234,8 +279,12 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     );
 
     if (!Array.isArray(response?.list)) return [];
+    const filter = await this.categoryFilter(response.list, response.class);
+    if (!filter) return [];
     return catalogItems(
-      response.list.slice(0, ids?.size ?? CATALOG_PAGE_SIZE),
+      response.list
+        .slice(0, ids?.size ?? CATALOG_PAGE_SIZE)
+        .filter(filter.allows),
       ids,
     );
   }
@@ -262,8 +311,21 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       return null;
     }
 
-    const items = catalogItems(response.list);
-    return items.length ? { items, pageCount } : null;
+    const filter = await this.categoryFilter(response.list, response.class);
+    if (!filter) return null;
+    const visible = response.list.filter(filter.allows);
+    const items = catalogItems(visible);
+    // Advance past valid pages consisting entirely of excluded rows. Empty,
+    // malformed or unavailable pages must still be retried at the same cursor.
+    if (
+      !items.length &&
+      (visible.length ||
+        !response.list.length ||
+        response.list.some((row) => !row?.type_id && !row?.type_name) ||
+        catalogItems(response.list).length !== response.list.length)
+    )
+      return null;
+    return { items, pageCount };
   }
 
   /**
@@ -276,8 +338,10 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     signal?: AbortSignal,
   ): Promise<Video | null> {
     const response = await this.fetchAPI({ ac: "detail", ids: id }, signal);
-    if (response.list && response.list.length > 0) {
-      return this.mapToVideo(response.list[0]);
+    if (Array.isArray(response?.list) && response.list.length > 0) {
+      const filter = await this.categoryFilter(response.list, response.class);
+      const item = response.list.find((row) => String(row?.vod_id) === id);
+      if (item && filter?.allows(item)) return this.mapToVideo(item);
     }
     return null;
   }
@@ -350,6 +414,9 @@ export class MacCMSAdapter implements VideoSourceAdapter {
           page = event.page;
           limit = event.limit;
         } else if (event.kind === "item") {
+          const filter = await this.categoryFilter([event.value]);
+          if (!filter) return;
+          if (!filter.allows(event.value)) continue;
           yield {
             videos: [this.mapToVideo(event.value)],
             total,
@@ -488,13 +555,9 @@ async function* parseMacCMSResponse(
               try {
                 const item = JSON.parse(jsonStr) as MacCMSVideo;
                 yield { kind: "item", value: item };
-              } catch (e) {
-                console.warn(
-                  "Stream JSON parse error",
-                  e,
-                  "JSON snippet:",
-                  jsonStr,
-                );
+              } catch {
+                // Unfiltered rows may contain private stream URLs.
+                console.warn("Stream JSON parse error");
               }
 
               // Advance processedIndex to verify we are done with this segment

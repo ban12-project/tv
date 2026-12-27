@@ -6,6 +6,11 @@ export interface MacCMSVideo {
   vod_douban_id?: number | string;
   vod_name: string;
   type_name: string;
+  type_id?: number | string;
+  type_pid?: number | string;
+  type_id_1?: number | string;
+  vod_class?: string;
+  vod_tag?: string;
   vod_pic: string;
   vod_remarks: string;
   vod_year: string;

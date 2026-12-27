@@ -30,6 +30,20 @@ export function key(url: string) {
     .replace(/(\/api\.php\/provide\/vod)\/at\/json$/i, "$1");
 }
 
+// A previous report is input, not an instruction to fetch arbitrary pages.
+// Discard its scores, origin strings, proposed IDs and all other metadata.
+export function recheckEndpoints(input: unknown) {
+  const { results } = z
+    .object({
+      results: z
+        .array(z.object({ url: z.string().refine((url) => !!endpoint(url)) }))
+        .min(1)
+        .max(maxCatalogEntries),
+    })
+    .parse(input);
+  return results.map((row) => row.url);
+}
+
 // Only consume literal published V10 endpoints, never infer a path from a host.
 // Works with README links, plain text and JSON catalogs with escaped slashes.
 export function extract(text: string, origin: string) {

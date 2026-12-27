@@ -37,7 +37,8 @@ export async function saveCatalogPage(
   nextPage?: number,
 ) {
   const items = normalizeCatalogPage(sourceId, videos, nextPage);
-  if (!items.length) return 0;
+  // A valid, fully filtered page still advances the cursor, without writing titles.
+  if (!items.length && nextPage === undefined) return 0;
 
   // One parameter per page, even for long series. Do not consume identity
   // values on repeated scans of unchanged episodes.

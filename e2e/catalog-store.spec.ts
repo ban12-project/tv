@@ -34,4 +34,5 @@ test("a malformed page cannot retire episodes or advance the cursor", () => {
   }
   expect(() => normalizeCatalogPage("../cms", [good])).toThrow();
   expect(() => normalizeCatalogPage("cms", [good], 0)).toThrow();
+  expect(() => normalizeCatalogPage("cms", [], 0)).toThrow();
 });

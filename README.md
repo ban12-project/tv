@@ -119,6 +119,11 @@ be measured or the configuration failed.
 - To use your own sources exclusively, set `CMS_DISCOVERY_CATALOGS` to a JSON
   array of 1–4 HTTPS catalogs (plain text, Markdown or JSON) or direct endpoints.
   This replaces both GitHub and web searches.
+- To compare identical candidates, save a CLI report and run
+  `pnpm --silent cms:discover --recheck=previous.json > current.json`.
+  Rechecking validates and retests up to 80 endpoints from `results`, including
+  previously configured sources. It ignores old scores, skips search and the
+  model, and leaves the source configuration untouched.
 - For database mode, set `CMS_DISCOVERY_ENABLED=1` to let registered users run
   discovery from `/zh/verify-cms` or `/en/verify-cms`. This skips the current
   database URLs. The selection button fills the existing form. Check rights
@@ -137,14 +142,24 @@ be measured or the configuration failed.
   over HTTPS and connects to validated public IPv4 addresses. Mixed or private
   answers stay blocked. System DNS and proxy settings remain unchanged.
 
-The report separates the source's declared total from sampled titles, categories,
-years and HLS coverage. It inspects category listings, titles and tags on the
-first and middle pages. Detected, suspected or unknown adult risk prevents media
-requests and prefill. A negative sample cannot certify the full catalog.
+The risk badge describes the original feed. Probes check categories, titles
+and tags on the first and middle pages before requesting media. Adult and
+suspected categories, their descendants and flagged entries are excluded.
+Mixed feeds remain eligible through recognizable mainstream categories.
+Incomplete samples and feeds without retained entries cannot be selected.
+Metadata can be inaccurate, so review the source before adding it.
 
-For up to three distinct HLS URLs, the probe reads playlists and at most 64 KiB
-of the first media segment, checks TS or fragmented MP4 signatures, and reports
-median elapsed time and effective kbps from the server. These estimates exclude
+`catalog.reportedTotal` includes everything the source reports. `reviewed` counts
+distinct detail rows, `excluded` counts filtered rows, and `sampled` counts
+retained rows. Title diversity, HLS coverage, mirror detection and playback
+use the retained sample. The MacCMS adapter applies the same filters to search,
+streaming search, details and future catalog syncs. It caches per-source
+category trees for up to five minutes. Existing database entries are unchanged.
+
+For up to three distinct HLS URLs, the probe reads playlists up to 1 MiB each
+and at most 64 KiB of the first media segment. It checks TS or fragmented MP4
+signatures and reports median elapsed time and effective throughput in kbps
+from the server. These estimates exclude
 client buffering and decoding. Encrypted and byte-range playlists are marked
 unsupported. Configure `HOST_URL` for the site's CORS check. Only compatible
 feeds with at least one successful cross-origin playback probe can be selected.

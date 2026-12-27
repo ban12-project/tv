@@ -24,6 +24,7 @@ test("catalog rejects invalid responses and skips malformed titles", async () =>
   const adapter = new MacCMSAdapter("http://127.0.0.1/catalog");
   const video = {
     vod_id: 1,
+    type_name: "电影",
     vod_name: " Fixture ",
     vod_play_url: "Main$//fixture/test.m3u8",
   };
@@ -43,6 +44,7 @@ test("catalog rejects invalid responses and skips malformed titles", async () =>
       { ...ok, page: 2 },
       { ...ok, pagecount: "bad" },
       { ...ok, list: [] },
+      { ...ok, list: [{ ...video, type_name: "" }] },
       { ...ok, list: Array(21).fill(video) },
       {
         ...ok,

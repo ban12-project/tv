@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import env from "@next/env";
 import { z } from "zod";
@@ -8,29 +9,37 @@ import {
   discoveryTimeout,
   runDiscovery,
 } from "../lib/cms-discovery/agent";
-import { maxCatalogEntries } from "../lib/cms-discovery/catalog";
+import { maxCatalogEntries, recheckEndpoints } from "../lib/cms-discovery/catalog";
 import { parseEnvCmsSources } from "../lib/features";
 
 env.loadEnvConfig(process.cwd());
 try {
   const { values } = parseArgs({
-    options: { "no-ai": { type: "boolean" }, limit: { type: "string" } },
+    options: {
+      "no-ai": { type: "boolean" },
+      limit: { type: "string" },
+      recheck: { type: "string" },
+    },
   });
+  const previous = values.recheck === undefined
+    ? undefined
+    : recheckEndpoints(JSON.parse(readFileSync(values.recheck, "utf8")));
   const maxSources = z.coerce
     .number()
     .int()
     .min(1)
     .max(maxCatalogEntries)
-    .parse(values.limit ?? defaultSources);
+    .parse(values.limit ?? previous?.length ?? defaultSources);
   const settings = discoverySettings();
   const report = await runDiscovery({
     ...settings,
-    model: values["no-ai"] ? undefined : settings.model,
+    catalogs: previous ?? settings.catalogs,
+    model: values["no-ai"] || previous ? undefined : settings.model,
     maxSources,
     signal: AbortSignal.timeout(
       Math.ceil(maxSources / defaultSources) * discoveryTimeout,
     ),
-    existing: parseEnvCmsSources().map((source) => source.url),
+    existing: previous ? [] : parseEnvCmsSources().map((source) => source.url),
   });
   const proposals = report.results
     .filter(({ eligible, mirrorOf }) => eligible && !mirrorOf)
