@@ -60,10 +60,12 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
     throw error;
   });
 
-  if (!video) {
+  // A removed source may fall back to another provider with the same ID.
+  if (!video || video.sourceId !== decodedSourceId || video.id !== id) {
     return {
       metadataBase: new URL(getPublicHostUrl()),
       robots: { index: false },
+      alternates: null,
       title: dictionary["brand-name"],
       description: dictionary["root-description"],
     };
@@ -174,7 +176,8 @@ export default async function WatchPage({ params }: Props) {
 
   const path = `/watch/${sourceId}/${id}/${ep}`;
   const pageUrl = absoluteUrl(`/${lang}${path}`);
-  const contentType = video.type === "movie" ? "Movie" : "TVSeries";
+  const isSeries = video.type === "tv";
+  const seriesId = absoluteUrl(`/${lang}/watch/${sourceId}/${id}/1#series`);
 
   return (
     <main className="space-y-8">
@@ -189,6 +192,7 @@ export default async function WatchPage({ params }: Props) {
               name: title,
               description,
               inLanguage: lang,
+              mainEntity: { "@id": `${pageUrl}#video` },
               isPartOf: { "@id": absoluteUrl("/#website") },
             },
             {
@@ -210,10 +214,20 @@ export default async function WatchPage({ params }: Props) {
               ],
             },
             {
-              "@type": contentType,
+              "@type": isSeries ? "TVEpisode" : "Movie",
               "@id": `${pageUrl}#video`,
-              name: video.title,
-              description: video.description,
+              url: pageUrl,
+              name: title,
+              description,
+              ...(isSeries && {
+                episodeNumber: Number(ep),
+                partOfSeries: {
+                  "@type": "TVSeries",
+                  "@id": seriesId,
+                  name: video.title,
+                  numberOfEpisodes: video.episodes?.length,
+                },
+              }),
               image: video.image ? absoluteUrl(video.image) : undefined,
               datePublished: video.releaseDate || video.year || undefined,
               genre: video.genre,

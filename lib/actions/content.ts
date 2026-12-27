@@ -102,8 +102,9 @@ function normalizeContentProfile(
 
 export async function fetchVideoDetails(id: string, sourceId: string) {
   "use cache";
-  cacheTag(`video-${id}-${sourceId}`);
-  cacheLife("days");
+  // Refresh episode lists on the same schedule as the public catalog.
+  cacheTag(`video-${id}-${sourceId}`, "api-sources");
+  cacheLife("hours");
 
   try {
     return await sourceProvider.getDetails(id, sourceId);

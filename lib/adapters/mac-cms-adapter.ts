@@ -187,10 +187,12 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       AbortSignal.timeout(5000),
     );
 
-    return response.list.slice(0, ids?.size ?? 20).flatMap((item) => {
+    return (response.list ?? []).slice(0, ids?.size ?? 20).flatMap((item) => {
       const id = String(item.vod_id);
       if (!/^[1-9]\d*$/.test(id) || (ids && !ids.has(id))) return [];
-      return [{ id, count: parseEpisodes(item.vod_play_url).length }];
+      const count = parseEpisodes(item.vod_play_url).length;
+      const title = item.vod_name?.trim();
+      return count && title ? [{ id, title, count }] : [];
     });
   }
 

@@ -1,14 +1,24 @@
+import type { Metadata } from "next";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { HomeSearch } from "@/components/home-search";
+import Link from "@/components/link";
 import { SearchTagline } from "@/components/search-tagline";
 import { getDictionary, type Messages } from "@/get-dictionary";
 import type { Locale } from "@/i18n-config";
 import { getInitialSearchResults } from "@/lib/actions/content";
 import type { Video } from "@/lib/adapters/types";
 import { hasCmsAdmin } from "@/lib/features";
+import { getPublicCatalog } from "@/lib/public-catalog";
 import { absoluteUrl, JsonLdScript } from "@/lib/seo";
 import { MissingApiSourcesError } from "@/lib/source-provider";
+
+export async function generateMetadata({
+  searchParams,
+}: PageProps<"/[lang]">): Promise<Metadata> {
+  const { q } = await searchParams;
+  return q ? { robots: { index: false, follow: true }, alternates: null } : {};
+}
 
 export default async function Home(props: {
   params: Promise<{ lang: Locale }>;
@@ -78,7 +88,39 @@ async function HomeSearchWithInitialResults({
       dictionary={dictionary}
       initialQuery={q}
       initialResults={initialResults}
-    />
+    >
+      <Suspense fallback={null}>
+        <PublicTitles dictionary={dictionary} />
+      </Suspense>
+    </HomeSearch>
+  );
+}
+
+async function PublicTitles({ dictionary }: { dictionary: Messages }) {
+  const catalog = await getPublicCatalog().catch(() => null);
+  if (!catalog?.length) return null;
+
+  return (
+    <nav
+      aria-label={dictionary.header.recommended}
+      className="absolute inset-x-0 top-full mt-4 flex min-w-0 items-center justify-start gap-3 px-1 text-sm text-muted-foreground"
+    >
+      <span className="shrink-0 font-medium text-foreground">
+        {dictionary.header.recommended}
+      </span>
+      <div className="flex min-w-0 gap-4 overflow-x-auto py-2 no-scrollbar">
+        {catalog.slice(0, 20).map(({ path, title }) => (
+          <Link
+            key={path}
+            href={`${path}/1`}
+            prefetch={false}
+            className="block max-w-52 shrink-0 truncate underline decoration-muted-foreground/35 underline-offset-4 transition-colors hover:text-primary focus-visible:text-primary"
+          >
+            {title}
+          </Link>
+        ))}
+      </div>
+    </nav>
   );
 }
 

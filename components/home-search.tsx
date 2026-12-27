@@ -13,10 +13,12 @@ const EMPTY_INITIAL_RESULTS: Video[] = [];
 
 export function HomeSearch({
   dictionary,
+  children,
   initialQuery = "",
   initialResults = EMPTY_INITIAL_RESULTS,
 }: {
   dictionary: Messages;
+  children?: React.ReactNode;
   initialQuery?: string;
   initialResults?: Video[];
 }) {
@@ -148,6 +150,7 @@ export function HomeSearch({
                 </div>
               )}
             </div>
+            {!query && !hasResults && !isPending && children}
           </div>
         </div>
       </div>

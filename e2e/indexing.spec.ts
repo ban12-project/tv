@@ -1,6 +1,6 @@
 import { expect, test } from "@playwright/test";
 import { MacCMSAdapter } from "@/lib/adapters/mac-cms-adapter";
-import { episodePaths } from "@/lib/episode-sitemap";
+import { episodeCatalog } from "@/lib/episode-catalog";
 
 const isPublic = process.env.ACCESS_MODE === "public";
 test.use({ userAgent: "bingbot" });
@@ -58,6 +58,8 @@ test("episode metadata is present in the initial HTML", async ({
       const html = await response.text();
       const label = lang === "zh" ? `第 ${ep} 集` : `Episode ${ep}`;
       const title = `ECheng Dispatch · ${label}`;
+      expect(html).toContain(`"@type":"TVEpisode"`);
+      expect(html).toContain(`"episodeNumber":${ep}`);
       expect(html).toContain(`<title>${title}`);
       expect(html).toContain(`<meta name="description" content="${title}`);
       expect(html).toContain(`<link rel="canonical" href="${baseURL}${path}"`);
@@ -70,6 +72,8 @@ test("invalid episode numbers never index as the first episode", async ({
   request,
 }) => {
   test.skip(!isPublic);
+  const fallback = await request.get("/en/watch/removed-source/1002/1");
+  expect(await fallback.text()).toContain('name="robots" content="noindex');
   for (const ep of ["0", "01", "1junk", "3"]) {
     const response = await request.get(`/en/watch/fixture/1002/${ep}`);
     if (response.status() !== 404) {
@@ -93,14 +97,32 @@ test("database deployments list only episodes from matching recommendations", as
     { id: "other", adapter },
   ];
   const series = { sourceId: "fixture", videoId: "1002" };
-  expect(await episodePaths(sources, [])).toEqual([]);
+  expect(await episodeCatalog(sources, [])).toEqual([]);
   expect(
-    await episodePaths(sources, [
+    await episodeCatalog(sources, [
       series,
       series,
       { sourceId: null, videoId: "1001" },
       { sourceId: "fixture", videoId: "1001,1002" },
       { sourceId: "fixture", videoId: "9999" },
     ]),
-  ).toEqual(["/watch/fixture/1002/1", "/watch/fixture/1002/2"]);
+  ).toEqual([
+    { path: "/watch/fixture/1002", title: "ECheng Dispatch", count: 2 },
+  ]);
+});
+
+test("links in the HTML lead from the home page to every episode", async ({
+  request,
+}) => {
+  test.skip(!isPublic);
+  for (const lang of ["en", "zh"]) {
+    const home = await (await request.get(`/${lang}`)).text();
+    const series = `/${lang}/watch/fixture/1002`;
+    expect(home).toContain(`href="${series}/1"`);
+    const first = await (await request.get(`${series}/1`)).text();
+    expect(first).toContain(`href="${series}/2"`);
+    const search = await (await request.get(`/${lang}?q=dispatch`)).text();
+    expect(search).toContain('name="robots" content="noindex, follow"');
+    expect(home).not.toContain('name="robots" content="noindex');
+  }
 });
