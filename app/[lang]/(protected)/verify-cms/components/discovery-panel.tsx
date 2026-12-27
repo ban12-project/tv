@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import type { Messages } from "@/get-dictionary";
 import { discoverCmsSources } from "@/lib/actions/cms-discovery";
 import type { DiscoveryReport } from "@/lib/cms-discovery/agent";
+import type { ImportSummary } from "@/lib/cms-discovery/auto-import";
 import type { Measurement } from "@/lib/cms-discovery/probe";
 
 type Labels = Messages["verify-cms"]["discovery"];
@@ -73,14 +74,17 @@ function Metrics({ result, labels }: { result: Measurement; labels: Labels }) {
 export default function DiscoveryPanel({
   dictionary: t,
   existingUrls,
+  autoImport,
   onSelect,
 }: {
   dictionary: Labels;
   existingUrls: string[];
+  autoImport?: boolean;
   onSelect: (url: string) => void;
 }) {
   const [state, run, pending] = useActionState<{
     report?: DiscoveryReport;
+    imports?: ImportSummary;
     error?: "busy" | "failed" | "unauthorized";
   }>(async (previous) => {
     try {
@@ -93,7 +97,12 @@ export default function DiscoveryPanel({
     }
   }, {});
   const report = state.report;
-  const known = new Set(existingUrls.map((url) => url.replace(/\/$/, "")));
+  const imports = state.imports;
+  const normalize = (url: string) =>
+    url.replace(/(\/api\.php\/provide\/vod)(?:\/at\/json)?\/?$/i, "$1");
+  const known = new Set(
+    [...existingUrls, ...(imports?.inserted ?? [])].map(normalize),
+  );
   return (
     <section
       className="rounded-lg border bg-card text-card-foreground"
@@ -105,12 +114,14 @@ export default function DiscoveryPanel({
             <Radar className="size-4" />
             {t.title}
           </h2>
-          <p className="text-sm text-muted-foreground">{t.description}</p>
+          <p className="text-sm text-muted-foreground">
+            {autoImport ? t.autoDescription : t.description}
+          </p>
         </div>
         <form action={run}>
           <Button type="submit" disabled={pending} variant="outline">
             {pending && <Loader2 className="animate-spin" />}
-            {pending ? t.loading : t.run}
+            {pending ? t.loading : autoImport ? t.autoRun : t.run}
           </Button>
         </form>
       </div>
@@ -149,6 +160,27 @@ export default function DiscoveryPanel({
               )}
               {report.timedOut && <span>{t.timeout}</span>}
             </div>
+            {imports && (
+              <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm">
+                <span>
+                  {t.imported} {imports.inserted.length}
+                </span>
+                <span>
+                  {t.duplicates} {imports.duplicates.length}
+                </span>
+                <span>
+                  {t.rejected} {imports.rejected.length}
+                </span>
+                {imports.comparisonFailures > 0 && (
+                  <span>
+                    {t.comparisonFailures} {imports.comparisonFailures}
+                  </span>
+                )}
+                {imports.failed && (
+                  <span className="text-destructive">{t.importFailed}</span>
+                )}
+              </div>
+            )}
             <p className="text-xs text-muted-foreground">{t.caveat}</p>
             {!report.results.length && <p>{t.empty}</p>}
           </div>
@@ -156,7 +188,8 @@ export default function DiscoveryPanel({
       </div>
       {report?.results.map((result) => {
         const { risk, signals } = result.content;
-        const added = known.has(result.url.replace(/\/$/, ""));
+        const added = known.has(normalize(result.url));
+        const duplicate = imports?.duplicates.includes(result.url);
         return (
           <article
             key={result.url}
@@ -203,9 +236,11 @@ export default function DiscoveryPanel({
                   size="sm"
                   variant="secondary"
                   onClick={() => onSelect(result.url)}
-                  disabled={added || pending}
+                  disabled={added || duplicate || pending}
                 >
-                  {added ? (
+                  {duplicate ? (
+                    t.duplicate
+                  ) : added ? (
                     t.added
                   ) : (
                     <>

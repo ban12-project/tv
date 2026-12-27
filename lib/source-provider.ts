@@ -2,6 +2,20 @@ import { getApiSources } from "@/lib/actions/cms";
 import { MacCMSAdapter } from "./adapters/mac-cms-adapter";
 import type { SearchResult, Video, VideoSourceAdapter } from "./adapters/types";
 import { getVideoUniqueKey } from "./adapters/util";
+import { endpoint } from "./cms-discovery/catalog";
+import { fetchPublicCms } from "./cms-discovery/http";
+
+function adapterFor(source: Awaited<ReturnType<typeof getApiSources>>[number]) {
+  // A discovered host can change DNS or redirects after admission. Recheck
+  // every request to a published endpoint, including category lookups.
+  return new MacCMSAdapter(
+    source.url,
+    source.id,
+    source.name,
+    source.sourceRank,
+    endpoint(source.url) ? fetchPublicCms : undefined,
+  );
+}
 
 export class MissingApiSourcesError extends Error {
   constructor() {
@@ -18,12 +32,7 @@ export class MultiSourceProvider implements VideoSourceAdapter {
     return sources.map((source) => ({
       id: source.id,
       name: source.name,
-      adapter: new MacCMSAdapter(
-        source.url,
-        source.id,
-        source.name,
-        source.sourceRank,
-      ),
+      adapter: adapterFor(source),
     }));
   }
 
@@ -41,12 +50,7 @@ export class MultiSourceProvider implements VideoSourceAdapter {
     const sources = await getApiSources();
     const source = sources.find((s) => s.id === sourceId);
     if (!source) return null;
-    return new MacCMSAdapter(
-      source.url,
-      source.id,
-      source.name,
-      source.sourceRank,
-    );
+    return adapterFor(source);
   }
 
   async getDetails(id: string, sourceId?: string): Promise<Video | null> {

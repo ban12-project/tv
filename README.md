@@ -101,10 +101,10 @@ the selected source. Unknown IDs are ignored.
 ## MacCMS source discovery
 
 Run `pnpm --silent cms:discover` to print a JSON report. The CLI reads the
-project's environment files, skips URLs in `MAC_CMS_SOURCES` and never writes
-to the database or environment. Review the `proposals` array before appending
-approved entries to `MAC_CMS_SOURCES`. An exit code of 1 means no catalog could
-be measured or the configuration failed.
+project's environment files and skips URLs in `MAC_CMS_SOURCES`. Imports are
+off by default. Use `--dry-run` for a read-only discovery with any configuration.
+For environment-only deployments, review the `proposals` array before appending
+approved entries to `MAC_CMS_SOURCES`. The CLI never edits environment files.
 
 - Put a project key with Responses write access in `TV_OPENAI_API_KEY` in
   `.env.local` or your server secret store. Discovery and chat use GPT-6.1 Terra
@@ -138,8 +138,8 @@ be measured or the configuration failed.
   model, and leaves the source configuration untouched.
 - For database mode, set `CMS_DISCOVERY_ENABLED=1` to let registered users run
   discovery from `/zh/verify-cms` or `/en/verify-cms`. This skips the current
-  database URLs. The selection button fills the existing form. Check rights
-  and content before saving. Publishing to the sitemap remains a separate choice.
+  database URLs. The selection button fills the existing form for manual review.
+  Check rights and content before saving or enabling automatic imports.
 - The panel and default CLI run allow five planner steps, two GitHub searches,
   six new sources and 55 seconds. Two sources can be measured concurrently.
   For larger samples, run `pnpm --silent cms:discover --limit=80`. The CLI
@@ -181,6 +181,45 @@ their separate measurements and proposes only the highest-ranked one.
 The 100-point score weights playback success and startup (50), HLS coverage
 (15), sampled diversity (25), reported size (5) and API latency (5).
 Run `pnpm test:cms` for the offline discovery and provider tests.
+
+### Automatic imports
+
+Set `CMS_DISCOVERY_AUTO_IMPORT=1` on a database-backed site with authentication,
+`CMS_DISCOVERY_ENABLED=1` and a public HTTPS `HOST_URL` or
+`NEXT_PUBLIC_HOST_URL`. Each scan from the registered user's discovery panel
+then adds qualifying sources and refreshes the source list. This does not start
+a scheduler, change preferred sources, backfill episodes or enroll feeds in
+the public sitemap. The action only adds records. Existing IDs stay intact.
+
+To let a local CLI scan import into that site, generate a dedicated random
+token with `openssl rand -hex 32`. Store it as `CMS_IMPORT_TOKEN` in private
+local configuration alongside `CMS_IMPORT_ORIGIN` (the exact HTTPS site origin)
+and `CMS_DISCOVERY_AUTO_IMPORT=1`. Set only its SHA-256 verifier on the server
+as `CMS_IMPORT_TOKEN_SHA256`. Compute the verifier with
+`printf '%s' "$CMS_IMPORT_TOKEN" | openssl dgst -sha256 -r | cut -d' ' -f1`
+in a shell with that variable set. The Docker workflow accepts the two enable
+flags and the verifier as repository variables. Never pass the token or a
+database password as a build argument. Unset the verifier to disable remote
+CLI submissions while retaining the panel.
+
+- The CLI checks a digest inventory of registered endpoints before probing.
+  It submits only passing HTTPS endpoint URLs to `/api/cms/import` in batches
+  of up to six. The server independently measures them with the site's origin.
+  A remote submission cannot supply scores, change search settings or call the model.
+- A complete, compatible sample needs at least five retained rows with playback
+  data. All three distinct HLS probes must pass media and CORS checks. This
+  measures startup only. A source can still lack keyword search or have mislabeled
+  items. The same content filters apply when the site reads the source.
+- Existing hosts and mirrors with at least five matching ID, title and playback
+  URL triples are skipped. Comparisons use current first pages, so changing
+  catalogs and unreachable hosts can hide mirrors. The report counts failed
+  comparisons. If all comparable sources are unavailable, the write stops.
+  A concurrent change to the source list can also require another run.
+- Inspect `imports.batches` for additions, duplicates, rejected endpoints and
+  timeouts. Exit code 1 indicates missing measurements, a configuration error
+  or an incomplete import. An automatic scan containing only known sources is
+  a successful no-op. Both `--dry-run` and `--recheck` skip the import API.
+  `--no-ai` only disables the model and OpenAI web search.
 
 ## Manual Deployment
 

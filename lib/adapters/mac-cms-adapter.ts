@@ -103,6 +103,10 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     id: string = "unknown",
     name: string = "Unknown Source",
     readonly sourceRank?: number,
+    private readonly request: (
+      url: string,
+      signal?: AbortSignal,
+    ) => Promise<Response> = (url, signal) => fetch(url, { signal }),
   ) {
     this.baseUrl = baseUrl;
     this.id = id;
@@ -156,7 +160,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     const url = `${this.baseUrl}?${searchParams.toString()}`;
 
     try {
-      const res = await fetch(url, { signal });
+      const res = await this.request(url, signal);
       if (!res.ok) {
         throw new Error(`Failed to fetch from MacCMS: ${res.statusText}`);
       }
@@ -404,7 +408,7 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     const timeout = AbortSignal.timeout(5000);
     const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
     try {
-      const res = await fetch(url, { signal });
+      const res = await this.request(url, signal);
 
       if (!res.ok || !res.body) {
         return;
