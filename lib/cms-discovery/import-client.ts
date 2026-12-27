@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { DiscoveryReport } from "./agent";
 import { passesAutoImport } from "./auto-import";
 import { publicUrl } from "./http";
-import { maxImportBatch } from "./import-protocol";
+import { endpointDigest, maxImportBatch } from "./import-protocol";
 
 const inventory = z.object({
   known: z.array(z.string().regex(/^[a-f0-9]{64}$/)),
@@ -45,11 +45,12 @@ export function createImportClient(
       throw new Error("CMS import unavailable");
     return response.json();
   }
+  async function known() {
+    return new Set(inventory.parse(await request()).known);
+  }
   return {
     origin: site.origin,
-    async known() {
-      return new Set(inventory.parse(await request()).known);
-    },
+    known,
     async submit(report: DiscoveryReport, batches: ImportReceipt[]) {
       const candidates = report.results.filter(passesAutoImport);
       const urls = new Set(candidates.map((row) => row.url));
@@ -70,6 +71,12 @@ export function createImportClient(
         batches.push(summary);
         if (summary.failed) break;
       }
+      const added = batches.flatMap((batch) => batch.inserted);
+      if (!added.length) return 0;
+      const current = await known();
+      if (!added.every((url) => current.has(endpointDigest(url))))
+        throw new Error("CMS insert missing from inventory");
+      return added.length;
     },
   };
 }

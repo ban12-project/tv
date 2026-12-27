@@ -53,7 +53,7 @@ async function sample(read: Read, url: string) {
   throw new ProbeError("unsupported");
 }
 
-function median(values: number[]) {
+export function median(values: number[]) {
   if (!values.length) return null;
   values.sort((a, b) => a - b);
   return Math.round(

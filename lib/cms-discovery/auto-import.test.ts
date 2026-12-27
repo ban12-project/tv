@@ -11,6 +11,7 @@ import {
   maxImportBatch,
   parseImportRequest,
 } from "./import-protocol";
+import { discoverySummary } from "./summary";
 
 const site = "https://tv.fixture.org";
 const token = "3a".repeat(32);
@@ -289,4 +290,84 @@ test("CLI sends endpoints only, avoids mirrors, and retains earlier receipts on 
     [submitted[0]],
   );
   assert.ok(!JSON.stringify(receipts).includes(token));
+});
+
+test("CLI verifies newly inserted endpoints against a fresh production inventory", async () => {
+  const { report } = await measure(first);
+  for (const visible of [true, false]) {
+    const calls: string[] = [];
+    const client = createImportClient(site, token, async (_input, init) => {
+      calls.push(init?.method ?? "");
+      if (init?.method === "GET")
+        return Response.json({
+          known: visible ? [endpointDigest(`${first}at/json`)] : [],
+        });
+      return Response.json({
+        inserted: [first],
+        duplicates: [],
+        rejected: [],
+        comparisonFailures: 0,
+        failed: false,
+        measured: 1,
+        skippedExisting: 0,
+        timedOut: false,
+      });
+    });
+    const receipts: ImportReceipt[] = [];
+    const result = client.submit(report, receipts);
+    if (visible) assert.equal(await result, 1);
+    else await assert.rejects(result, /missing from inventory/);
+    assert.deepEqual(calls, ["POST", "GET"]);
+    assert.deepEqual(receipts[0].inserted, [first]);
+  }
+});
+
+test("public run summary reports measurements and partial failures without disclosing sources", async () => {
+  const { report } = await measure(first, feed("offline"));
+  const dry = discoverySummary(report);
+  assert.equal(dry.imports, null);
+  assert.equal(dry.measured, 2);
+  assert.equal(dry.eligible, 1);
+  assert.equal(dry.passed, 1);
+  assert.equal(dry.excludedEntries, 1);
+  assert.ok(dry.medianStartupMs && dry.medianKbps);
+  const firstBatch = {
+    inserted: [first],
+    duplicates: [alias],
+    rejected: [second],
+    comparisonFailures: 2,
+    failed: false,
+    measured: 3,
+    skippedExisting: 1,
+    timedOut: false,
+  };
+  const summary = discoverySummary(report, {
+    failed: true,
+    verified: 1,
+    batches: [
+      firstBatch,
+      {
+        ...firstBatch,
+        inserted: [],
+        duplicates: [],
+        measured: 1,
+        timedOut: true,
+      },
+    ],
+  });
+  assert.equal(summary.timedOut, true);
+  assert.deepEqual(summary.imports, {
+    measured: 4,
+    skippedExisting: 2,
+    duplicates: 1,
+    rejected: 2,
+    comparisonFailures: 4,
+    inserted: 1,
+    verified: 1,
+    failed: true,
+  });
+  assert.doesNotMatch(
+    JSON.stringify(summary),
+    /fixture|https|Sample|m3u8|proposals|results/,
+  );
 });

@@ -6,6 +6,51 @@ import { PassThrough } from "node:stream";
 import { test } from "node:test";
 import { createReader, fetchPublicCms } from "./http";
 
+test("runner credentials only reach the GitHub API for trusted catalog searches", async (t) => {
+  const previous = process.env.CMS_DISCOVERY_GITHUB_TOKEN;
+  process.env.CMS_DISCOVERY_GITHUB_TOKEN = "mock-read-token";
+  const headers: (string | undefined)[] = [];
+  const mock = t.mock.method(
+    https,
+    "get",
+    (
+      _url: URL,
+      options: { headers: Record<string, string> },
+      respond: (value: PassThrough) => void,
+    ) => {
+      headers.push(options.headers.Authorization);
+      const body = Object.assign(new PassThrough(), {
+        statusCode: 200,
+        headers: {},
+      });
+      respond(body);
+      body.end("{}");
+      return new EventEmitter();
+    },
+  );
+  syncBuiltinESMExports();
+  t.after(() => {
+    mock.mock.restore();
+    syncBuiltinESMExports();
+    if (previous === undefined) delete process.env.CMS_DISCOVERY_GITHUB_TOKEN;
+    else process.env.CMS_DISCOVERY_GITHUB_TOKEN = previous;
+  });
+  const read = createReader(AbortSignal.timeout(1000));
+  await read("https://api.github.com/search/repositories", "github");
+  await read(
+    "https://raw.githubusercontent.com/team/feed/HEAD/README.md",
+    "github",
+  );
+  await read("https://api.github.com/catalog", "catalog");
+  await read("https://cms.fixture.org/api.php/provide/vod/", "api");
+  assert.deepEqual(headers, [
+    "Bearer mock-read-token",
+    undefined,
+    undefined,
+    undefined,
+  ]);
+});
+
 test("registered endpoints stay bounded, validate redirect targets and stream before EOF", async (t) => {
   const site = "https://feed.fixture.org";
   const stream = new PassThrough();
