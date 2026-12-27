@@ -3,6 +3,7 @@
  */
 export interface MacCMSVideo {
   vod_id: number;
+  vod_douban_id?: number | string;
   vod_name: string;
   type_name: string;
   vod_pic: string;

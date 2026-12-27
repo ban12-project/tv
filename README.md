@@ -120,6 +120,10 @@ The [Google video sitemap extension](https://developers.google.com/search/docs/c
 4. Check the sync result's `videos` counters and `/robots.txt`. When eligible rows exist, robots advertises `/video-sitemap.xml` alongside `/sitemap.xml`. Video parts cover 500 episode IDs each and contain both locales. Empty or disabled maps return 404. Titles are rechecked after catalog changes or seven days, unsuccessful checks after a day. Records older than 14 days are excluded until refreshed.
 5. Verify a real watch URL, player and thumbnail using the search engines' live inspection tools. A successful server-side image request cannot prove a crawler can fetch or play every upstream stream. Submit the video index to both consoles once verified.
 
+The MacCMS adapter shares source-language descriptions and posters across the title, episode, player and sitemap. It prefers the cleaned synopsis and then the short blurb. For missing entries, `dictionaries/catalog.zh.json` contains editorial notes keyed by category, year and exact title, plus a match template for football and basketball titles with two teams and a valid date. Only add information supported by the source. Leave unknown stories and results out.
+
+Poster corrections require a matching Douban ID, exact title and original image URL. Compare the work and edition before adding a replacement from an approved provider. If a provider changes its URL, the new image takes precedence. All replacements still pass the same host and response checks during sync. The existing retry schedule picks up previously excluded titles without a migration.
+
 ### Docker deployment
 Build the standalone image with public variables for the client bundle:
 
