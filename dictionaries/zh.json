@@ -71,6 +71,7 @@
     }
   },
   "watch": {
+    "episode-number": "第 {number} 集",
     "source-label": "选择码头",
     "episode-list": "戏骨切磋 (选集)",
     "sources-list": "换个码头 (切换源)",

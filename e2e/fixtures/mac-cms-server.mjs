@@ -86,7 +86,7 @@ const server = createServer((request, response) => {
   const ids = url.searchParams.get("ids");
   const query = url.searchParams.get("wd")?.toLowerCase().trim();
   const list = videos.filter((video) => {
-    if (ids) return String(video.vod_id) === ids;
+    if (ids) return ids.split(",").includes(String(video.vod_id));
     if (query) return video.vod_name.toLowerCase().includes(query);
     return true;
   });

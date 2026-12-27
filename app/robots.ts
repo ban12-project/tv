@@ -1,8 +1,11 @@
 import type { MetadataRoute } from "next";
+import { connection } from "next/server";
 import { isAuthRequired } from "@/lib/features";
 import { absoluteUrl, getPublicHostUrl } from "@/lib/seo";
 
-export default function robots(): MetadataRoute.Robots {
+export default async function robots(): Promise<MetadataRoute.Robots> {
+  // The same image can run with public or private access.
+  await connection();
   if (isAuthRequired()) {
     return {
       rules: { userAgent: "*", disallow: "/" },

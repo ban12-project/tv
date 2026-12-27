@@ -65,6 +65,13 @@ CI reads `.node-version`; update the Docker image version alongside it.
    - Set `ACCESS_MODE=public`.
    - Search and playback stay public. Logged-in registered users get watch history, recommendations, chatbot, and CMS admin controls.
 
+   **Search indexing:**
+   - Set `HOST_URL` or `NEXT_PUBLIC_HOST_URL` to the public origin for canonical URLs and localized sitemap entries.
+   - The running server checks the access mode for `/robots.txt` and `/sitemap.xml`. Private mode disallows crawling and returns an empty sitemap.
+   - Public mode lists both home pages and each available episode of the 20 most recent recommendations. Without a database, it uses the first 20 titles from each configured CMS feed. Neither mode uses watch history.
+   - The home page links to the first episode of up to 20 catalog titles. Each series links to its episodes. Search results with a nonempty `q` are marked `noindex, follow`.
+   - After changing access mode, verify both endpoints on the public domain before submitting the sitemap.
+
    **Optional feature flags:**
    - Douban Top 250: `SUPABASE_ENDPOINT` and `SUPABASE_ANON_KEY`
    - Chatbot: `OPENAI_API_KEY`, `CF_AIG_TOKEN`, and `CLOUDFLARE_ACCOUNT_ID` plus full database/auth mode
