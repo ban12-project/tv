@@ -97,7 +97,7 @@ async function HomeSearchWithInitialResults({
 }
 
 async function PublicTitles({ dictionary }: { dictionary: Messages }) {
-  const catalog = await getPublicCatalog().catch(() => null);
+  const catalog = await getPublicCatalog();
   if (!catalog?.length) return null;
 
   return (

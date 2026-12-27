@@ -9,7 +9,14 @@ import { sourceProvider } from "@/lib/source-provider";
 export async function getPublicCatalog() {
   await connection();
   if (isAuthRequired()) return null;
-  return cachedCatalog();
+  // Keep the localized home pages available on a transient database failure.
+  // Catch outside the cache so a failed lookup can be retried.
+  try {
+    return await cachedCatalog();
+  } catch {
+    console.error("Could not load the public episode catalog.");
+    return [];
+  }
 }
 
 async function cachedCatalog() {

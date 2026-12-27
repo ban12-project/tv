@@ -96,6 +96,16 @@ test("database deployments list only episodes from matching recommendations", as
     { id: "fixture", adapter },
     { id: "other", adapter },
   ];
+  const offline = {
+    id: "offline",
+    adapter: {
+      async getEpisodeCounts() {
+        throw new Error("Fixture unavailable");
+      },
+    },
+  };
+  expect(await episodeCatalog([offline])).toEqual([]);
+  expect(await episodeCatalog([offline, sources[0]])).toHaveLength(2);
   const series = { sourceId: "fixture", videoId: "1002" };
   expect(await episodeCatalog(sources, [])).toEqual([]);
   expect(
