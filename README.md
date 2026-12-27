@@ -187,9 +187,9 @@ Run `pnpm test:cms` for the offline discovery and provider tests.
 Set `CMS_DISCOVERY_AUTO_IMPORT=1` on a database-backed site with authentication,
 `CMS_DISCOVERY_ENABLED=1` and a public HTTPS `HOST_URL` or
 `NEXT_PUBLIC_HOST_URL`. Each scan from the registered user's discovery panel
-then adds qualifying sources and refreshes the source list. This does not start
-a scheduler, change preferred sources, backfill episodes or enroll feeds in
-the public sitemap. The action only adds records. Existing IDs stay intact.
+then adds qualifying sources and refreshes the source list. Imports preserve
+existing IDs and preferred sources. Episode backfills and public sitemap
+selection are independent of source registration.
 
 To let a local CLI scan import into that site, generate a dedicated random
 token with `openssl rand -hex 32`. Store it as `CMS_IMPORT_TOKEN` in private
@@ -216,10 +216,37 @@ CLI submissions while retaining the panel.
   comparisons. If all comparable sources are unavailable, the write stops.
   A concurrent change to the source list can also require another run.
 - Inspect `imports.batches` for additions, duplicates, rejected endpoints and
-  timeouts. Exit code 1 indicates missing measurements, a configuration error
-  or an incomplete import. An automatic scan containing only known sources is
+  timeouts. After an insert the CLI checks the site inventory again and reports
+  the confirmed count in `imports.verified`. Exit code 1 indicates missing
+  measurements, a configuration error or an incomplete import. An automatic
+  scan containing only known sources is
   a successful no-op. Both `--dry-run` and `--recheck` skip the import API.
   `--no-ai` only disables the model and OpenAI web search.
+
+### Weekly MacCMS discovery
+
+[Weekly MacCMS discovery](.github/workflows/cms-discovery.yml) runs on
+`main` every Monday at 04:37 Asia/Shanghai (Sunday 20:37 UTC). Each scheduled
+run searches GitHub and runs the configured OpenAI planner and web search.
+It probes up to 80 new candidates and submits the qualifying endpoints to the
+production import API above. The existing hourly catalog sync runs separately.
+
+1. Enable automatic imports on the site. Set repository variables
+   `CMS_DISCOVERY_ENABLED=1`, `CMS_DISCOVERY_AUTO_IMPORT=1` and
+   `NEXT_PUBLIC_HOST_URL` to the site's HTTPS origin.
+2. Create the GitHub Actions environment `cms-discovery`, restrict it to the
+   `main` branch, and add environment secrets `TV_OPENAI_API_KEY` and
+   `CMS_IMPORT_TOKEN`. The site verifies the dedicated client token.
+   Keep database credentials out of this environment.
+3. For a manual run, select **Actions → Weekly MacCMS discovery → Run workflow**.
+   It defaults to a dry run without inventory access. Clear the checkbox for
+   the scheduled scan's import behavior. Both modes can incur OpenAI charges.
+
+The run summary uses `--summary` to report aggregate counts, median startup
+time and throughput across eligible sources. It omits source addresses and
+media links. The job fails on a scan timeout, incomplete import or missing
+readback. A successful run can add zero sources. Disable this workflow in
+Actions to pause weekly scans without changing the site's import settings.
 
 ## Manual Deployment
 

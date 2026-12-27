@@ -14,10 +14,11 @@ import {
   recheckEndpoints,
 } from "../lib/cms-discovery/catalog";
 import { publicUrl } from "../lib/cms-discovery/http";
+import { createImportClient } from "../lib/cms-discovery/import-client";
 import {
-  createImportClient,
-  type ImportReceipt,
-} from "../lib/cms-discovery/import-client";
+  discoverySummary,
+  type ImportReport,
+} from "../lib/cms-discovery/summary";
 import { parseEnvCmsSources } from "../lib/features";
 
 env.loadEnvConfig(process.cwd());
@@ -26,6 +27,7 @@ try {
     options: {
       "no-ai": { type: "boolean" },
       "dry-run": { type: "boolean" },
+      summary: { type: "boolean" },
       limit: { type: "string" },
       recheck: { type: "string" },
     },
@@ -74,15 +76,16 @@ try {
     ),
     existing: previous ? [] : parseEnvCmsSources().map((source) => source.url),
   });
-  const imports = automatic
+  const imports: ImportReport | undefined = automatic
     ? {
-        batches: [] as ImportReceipt[],
+        batches: [],
+        verified: 0,
         failed: importFailed,
       }
     : undefined;
   if (client && imports && !imports.failed) {
     try {
-      await client.submit(report, imports.batches);
+      imports.verified = await client.submit(report, imports.batches);
       imports.failed = imports.batches.some((b) => b.failed || b.timedOut);
     } catch {
       imports.failed = true;
@@ -105,7 +108,10 @@ try {
       type: "json",
       url,
     }));
-  console.log(JSON.stringify({ ...report, proposals, imports }, null, 2));
+  const output = values.summary
+    ? discoverySummary(report, imports)
+    : { ...report, proposals, imports };
+  console.log(JSON.stringify(output, null, 2));
   if (imports?.failed) {
     console.error(JSON.stringify({ error: "CMS_IMPORT_INCOMPLETE" }));
     process.exitCode = 1;

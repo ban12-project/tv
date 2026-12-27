@@ -1,0 +1,76 @@
+name: Weekly MacCMS discovery
+
+on:
+  schedule:
+    # Sunday 20:37 UTC is Monday 04:37 in Asia/Shanghai.
+    - cron: "37 20 * * 0"
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: Measure only, without contacting the production import API
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: weekly-cms-discovery
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    if: github.ref == 'refs/heads/main' && vars.CMS_DISCOVERY_ENABLED == '1' && (vars.CMS_DISCOVERY_AUTO_IMPORT == '1' || inputs.dry_run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    environment:
+      name: cms-discovery
+      deployment: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          package-manager-cache: false
+
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          run_install: false
+
+      - name: Install locked dependencies
+        run: pnpm install --frozen-lockfile --ignore-scripts
+
+      - name: Discover, benchmark and verify imports
+        shell: bash
+        env:
+          DRY_RUN: ${{ github.event_name == 'workflow_dispatch' && inputs.dry_run }}
+          CMS_DISCOVERY_AUTO_IMPORT: "1"
+          CMS_DISCOVERY_WEB_SEARCH: "1"
+          CMS_DISCOVERY_GITHUB_TOKEN: ${{ github.token }}
+          CMS_IMPORT_ORIGIN: ${{ vars.NEXT_PUBLIC_HOST_URL }}
+          CMS_IMPORT_TOKEN: ${{ (github.event_name == 'schedule' || !inputs.dry_run) && secrets.CMS_IMPORT_TOKEN || '' }}
+          TV_OPENAI_API_KEY: ${{ secrets.TV_OPENAI_API_KEY }}
+        run: |
+          set -euo pipefail
+          : "${TV_OPENAI_API_KEY:?Missing discovery model key}"
+          : "${CMS_IMPORT_ORIGIN:?Missing site origin}"
+          args=(--summary --limit=80)
+          if [[ "$DRY_RUN" == true ]]; then
+            args+=(--dry-run)
+          else
+            : "${CMS_IMPORT_TOKEN:?Missing import token}"
+          fi
+          status=0
+          summary=$(pnpm --silent cms:discover "${args[@]}") || status=$?
+          # Print only the aggregate report, even if a later batch failed.
+          : "${summary:?Missing discovery summary}"
+          printf '~~~json\n%s\n~~~\n' "$summary" | tee -a "$GITHUB_STEP_SUMMARY"
+          if (( status != 0 )); then exit "$status"; fi
+          jq -e --arg dry "$DRY_RUN" '
+            .timedOut == false and
+            (if $dry == "true" then .imports == null
+             else .imports.failed == false and .imports.inserted == .imports.verified end)
+          ' <<< "$summary" >/dev/null

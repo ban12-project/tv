@@ -135,6 +135,11 @@ function request(
 ) {
   const limit = limits[kind];
   const github = kind === "github";
+  // Never attach the runner's read-only token to raw documents or feeds.
+  const githubToken =
+    github && url.origin === "https://api.github.com"
+      ? process.env.CMS_DISCOVERY_GITHUB_TOKEN
+      : undefined;
   const trusted = github || kind === "dns";
   if (kind === "dns" && url.origin !== "https://dns.google")
     throw new ProbeError("blocked");
@@ -157,6 +162,7 @@ function request(
         headers: {
           "User-Agent": "EChengTV-Catalog/1.0",
           "Accept-Encoding": "identity",
+          ...(githubToken && { Authorization: `Bearer ${githubToken}` }),
           ...(kind === "media" && { Range: `bytes=0-${limit - 1}` }),
           ...(origin &&
             (kind === "media" || kind === "playlist") && { Origin: origin }),
