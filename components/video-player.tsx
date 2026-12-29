@@ -206,6 +206,7 @@ function parseAspectRatio(value?: string | null) {
 interface VideoPlayerProps extends React.ComponentProps<"div"> {
   videoUrl: string;
   poster?: string;
+  playbackReady?: boolean;
   layoutAspectRatio?: string | null;
   mediaAspectRatio?: string | null;
   autoPlay?: boolean;
@@ -224,6 +225,7 @@ interface VideoPlayerProps extends React.ComponentProps<"div"> {
 export default function VideoPlayer({
   videoUrl,
   poster,
+  playbackReady = true,
   layoutAspectRatio,
   mediaAspectRatio,
   autoPlay = false,
@@ -879,7 +881,9 @@ export default function VideoPlayer({
   // biome-ignore lint/correctness/useExhaustiveDependencies: retryNonce intentionally restarts playback after an explicit retry.
   React.useEffect(() => {
     const video = videoRef.current;
-    if (!video) return;
+    // Render the poster on the server, but wait for local preferences before
+    // choosing the playback mode and starting the first media request.
+    if (!video || !playbackReady) return;
 
     let hls: InstanceType<typeof Hls> | null = null;
 
@@ -1741,6 +1745,7 @@ export default function VideoPlayer({
     };
   }, [
     Hls,
+    playbackReady,
     videoUrl,
     retryNonce,
     attemptPlay,
@@ -2136,7 +2141,10 @@ export default function VideoPlayer({
           <track kind="captions" srcLang="en" />
           <p className="text-zinc-400 p-4">
             {dictionary.watch["browser-no-video"]}
-            <a href={videoUrl} className="text-primary underline ml-1">
+            <a
+              href={playbackReady ? videoUrl : undefined}
+              className="text-primary underline ml-1"
+            >
               {dictionary.watch["download-video"]}
             </a>
           </p>
