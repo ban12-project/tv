@@ -22,7 +22,7 @@ import {
   inferContentProfile,
   mergeContentProfiles,
 } from "@/lib/content-profile";
-import { hasCmsAdmin } from "@/lib/features";
+import { getAccessMode, hasCmsAdmin } from "@/lib/features";
 import {
   absoluteUrl,
   getPublicHostUrl,
@@ -183,9 +183,23 @@ export default async function WatchPage({ params }: Props) {
   const titlePath = `/watch/${sourceId}/${id}`;
   const titleUrl = absoluteUrl(`/${lang}${titlePath}`);
   const seriesId = `${titleUrl}#series`;
+  const playerUrl =
+    getAccessMode() === "public" &&
+    video.sourceId === decodedSourceId &&
+    video.id === id &&
+    video.image
+      ? absoluteUrl(`/${lang}/player/${sourceId}/${id}/${ep}`)
+      : null;
 
   return (
     <main className="space-y-8">
+      {playerUrl && (
+        <>
+          <meta property="og:video" content={playerUrl} />
+          <meta property="og:video:type" content="text/html" />
+          <meta property="og:video:image" content={absoluteUrl(video.image)} />
+        </>
+      )}
       <JsonLdScript
         data={{
           "@context": "https://schema.org",

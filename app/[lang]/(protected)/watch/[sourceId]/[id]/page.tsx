@@ -37,7 +37,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       languages: localeAlternates(path),
     },
     openGraph: {
-      type: video.type === "movie" ? "video.movie" : "video.tv_show",
+      // This page lists episodes. Only the watch URLs host a player.
+      type: "website",
       title,
       description,
       url: absoluteUrl(`/${lang}${path}`),

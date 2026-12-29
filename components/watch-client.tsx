@@ -578,37 +578,34 @@ export default function WatchClient({
     <>
       {/* Main Player Area */}
       {currentEpisode ? (
-        preferencesHydrated ? (
-          <React.Suspense fallback={playerSkeleton}>
-            <div className={playerShellClassName}>
-              <VideoPlayer
-                className={cn(
-                  isPortraitPlayerLayout ? "aspect-9/16" : "aspect-video",
-                )}
-                style={{
-                  aspectRatio: playerAspectRatio,
-                }}
-                layoutAspectRatio={playerAspectRatio}
-                mediaAspectRatio={mediaAspectRatio}
-                videoUrl={currentEpisode.url}
-                poster={video.backgroundImage || video.image}
-                autoPlay={true}
-                autoSkip={autoSkip}
-                hlsResourcePromise={hlsResourcePromise}
-                initialProgress={initialProgress}
-                onProgressSync={handleProgressSync}
-                onVideoMetadata={handleVideoMetadata}
-                playbackProfile={playbackKind}
-                nextVideoUrl={nextEpisode?.url}
-                onEndedAdvance={handleAutoAdvance}
-                onAdSkip={handleAdSkip}
-                dictionary={dictionary}
-              />
-            </div>
-          </React.Suspense>
-        ) : (
-          playerSkeleton
-        )
+        <React.Suspense fallback={playerSkeleton}>
+          <div className={playerShellClassName}>
+            <VideoPlayer
+              className={cn(
+                isPortraitPlayerLayout ? "aspect-9/16" : "aspect-video",
+              )}
+              style={{
+                aspectRatio: playerAspectRatio,
+              }}
+              layoutAspectRatio={playerAspectRatio}
+              mediaAspectRatio={mediaAspectRatio}
+              videoUrl={currentEpisode.url}
+              poster={video.image || undefined}
+              playbackReady={preferencesHydrated}
+              autoPlay={true}
+              autoSkip={autoSkip}
+              hlsResourcePromise={hlsResourcePromise}
+              initialProgress={initialProgress}
+              onProgressSync={handleProgressSync}
+              onVideoMetadata={handleVideoMetadata}
+              playbackProfile={playbackKind}
+              nextVideoUrl={nextEpisode?.url}
+              onEndedAdvance={handleAutoAdvance}
+              onAdSkip={handleAdSkip}
+              dictionary={dictionary}
+            />
+          </div>
+        </React.Suspense>
       ) : (
         <div className="flex items-center justify-center h-[50vh] text-muted-foreground">
           {dictionary.watch["no-source"]}

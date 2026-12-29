@@ -55,9 +55,25 @@ test("episode metadata is present in the initial HTML", async ({
   for (const lang of ["zh", "en"]) {
     for (const ep of [1, 2]) {
       const path = `/${lang}/watch/fixture/1002/${ep}`;
-      const response = await request.get(path, { maxRedirects: 0 });
+      const response = await request.get(path, {
+        maxRedirects: 0,
+        headers: { "User-Agent": ep === 1 ? "Googlebot" : "bingbot" },
+      });
       expect(response.status()).toBe(200);
       const html = await response.text();
+      const poster = html.match(
+        /<meta property="og:image" content="([^"]+)"/,
+      )?.[1];
+      expect(poster).toBeTruthy();
+      expect(html.match(/<video\b/g)).toHaveLength(1);
+      expect(html.match(/<video\b[^>]* poster="([^"]+)"/)?.[1]).toBe(poster);
+      expect(html).toContain(
+        `<meta property="og:video:image" content="${poster}"`,
+      );
+      expect(html).toContain(
+        `<meta property="og:video" content="${baseURL}/${lang}/player/fixture/1002/${ep}"`,
+      );
+      expect(html).not.toMatch(/<meta [^>]*\.m3u8|<a [^>]*href="[^"]+\.m3u8/);
       const label = lang === "zh" ? `第 ${ep} 集` : `Episode ${ep}`;
       const title = `ECheng Dispatch · ${label}`;
       expect(html).toContain(`"@type":"TVEpisode"`);
@@ -75,7 +91,9 @@ test("invalid episode numbers never index as the first episode", async ({
 }) => {
   test.skip(!isPublic);
   const fallback = await request.get("/en/watch/removed-source/1002/1");
-  expect(await fallback.text()).toContain('name="robots" content="noindex');
+  const missing = await fallback.text();
+  expect(missing).toContain('name="robots" content="noindex');
+  expect(missing).not.toContain('property="og:video');
   for (const ep of ["0", "01", "1junk", "3"]) {
     const response = await request.get(`/en/watch/fixture/1002/${ep}`);
     if (response.status() !== 404) {
@@ -186,10 +204,13 @@ test("localized title pages have canonical metadata, cast and crawlable episode 
       expect(html).toContain(value);
     }
     expect(html).not.toContain(".m3u8");
+    expect(html).toContain('property="og:type" content="website"');
+    expect(html).not.toMatch(/<video\b|property="og:video/);
   }
   const movie = await (await request.get("/en/watch/fixture/1001")).text();
   expect(movie).toContain('"@type":"Movie"');
   expect(movie).toContain('href="/en/watch/fixture/1001/1"');
+  expect(movie).toContain('property="og:type" content="website"');
   for (const path of [
     "/en/watch/removed/1002",
     "/zh/watch/fixture/1001,1002",
@@ -220,9 +241,22 @@ test("title navigation fits mobile and desktop and the separate player selects t
       await page.evaluate(() => document.documentElement.scrollWidth),
     ).toBeLessThanOrEqual(width);
   }
-  const player = await page.goto("/en/player/fixture/1002/2");
+  const watch = "/en/watch/fixture/1002/2";
+  const embed = "/en/player/fixture/1002/2";
+  await page.goto(watch);
+  const poster = await page
+    .locator('meta[property="og:video:image"]')
+    .getAttribute("content");
+  expect(poster).toBeTruthy();
+  await expect(page.locator("video")).toHaveAttribute("poster", poster!);
+  await expect(page.locator('meta[property="og:video"]')).toHaveAttribute(
+    "content",
+    new URL(embed, page.url()).href,
+  );
+
+  const player = await page.goto(embed);
   expect(player?.status()).toBe(200);
-  await expect(page.locator("video")).toBeAttached();
+  await expect(page.locator("video")).toHaveAttribute("poster", poster!);
   await expect(page.locator("link[rel=canonical]")).toHaveAttribute(
     "href",
     /\/en\/watch\/fixture\/1002\/2$/,
