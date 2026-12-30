@@ -33,39 +33,6 @@ function AnimateChange({
 }) {
   return (
     <div className={cn("relative grid place-items-center", className)}>
-      <style>{`
-        @keyframes emojiFadeIn {
-          0% {
-            opacity: 0;
-            filter: blur(2px);
-            transform: translateY(8px);
-          }
-          100% {
-            opacity: 1;
-            filter: blur(0px);
-            transform: translateY(0);
-          }
-        }
-        @keyframes emojiFadeOut {
-          0% {
-            opacity: 1;
-            filter: blur(0px);
-            transform: translateY(0);
-          }
-          100% {
-            opacity: 0;
-            transform: translateY(-12px);
-            filter: blur(2px);
-          }
-        }
-        .animate-emoji-enter {
-          animation: emojiFadeIn 300ms cubic-bezier(0.23, 0.88, 0.26, 0.92) forwards;
-        }
-        .animate-emoji-exit {
-          animation: emojiFadeOut 300ms cubic-bezier(0.23, 0.88, 0.26, 0.92) forwards;
-        }
-      `}</style>
-
       {/* Current Value (Entering) */}
       <div key={String(children)} className="animate-emoji-enter">
         {children}

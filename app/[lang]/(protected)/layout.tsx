@@ -4,7 +4,7 @@ import { redirect } from "next/navigation";
 import { Suspense, ViewTransition } from "react";
 import Bailiff from "@/components/bailiff";
 import { ChatWidget } from "@/components/chat-bot/chat-widget";
-import Header, { HeaderLoading } from "@/components/header";
+import Header from "@/components/header";
 import { getDictionary } from "@/get-dictionary";
 import type { Locale } from "@/i18n-config";
 import { getAuth } from "@/lib/auth";
@@ -17,9 +17,7 @@ export default async function ProtectedLayout(props: LayoutProps<"/[lang]">) {
   return (
     <section className="flex min-h-dvh min-w-0">
       <div className="flex flex-1 min-w-0 flex-col">
-        <Suspense fallback={<HeaderLoading messages={dict} />}>
-          <Header messages={dict} />
-        </Suspense>
+        <Header messages={dict} />
 
         <div className="flex flex-1 flex-col">
           <Suspense

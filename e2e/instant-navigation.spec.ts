@@ -24,6 +24,11 @@ test("home route matches access mode instantly", async ({ baseURL, page }) => {
 
       if (isPublic) {
         await expect(page).toHaveURL(/\/en$/);
+        await expect(page.locator("header")).toHaveAttribute(
+          "aria-busy",
+          "false",
+        );
+        await expect(page.locator('header a[href="/en"]')).toBeVisible();
         await expect(page.locator('input[name="query"]')).toBeVisible();
         return;
       }
@@ -53,4 +58,32 @@ test("public watch route navigates instantly when configured", async ({
     { baseURL },
   );
   await expect(page.getByRole("heading", { name: "Bullet Train" })).toBeVisible();
+});
+
+test("public title route shows title skeleton instantly", async ({
+  baseURL,
+  page,
+}) => {
+  test.skip(!isPublic, "title content is behind auth in private mode");
+
+  await instant(
+    page,
+    async () => {
+      await page.goto("/en/watch/fixture/1002");
+      await expect(page.locator("header")).toHaveAttribute(
+        "aria-busy",
+        "false",
+      );
+      await expect(page.locator('header a[href="/en"]')).toBeVisible();
+      await expect(page.locator("main")).toBeVisible();
+      await expect(
+        page.getByRole("heading", { name: "ECheng Dispatch" }),
+      ).toHaveCount(0);
+    },
+    { baseURL },
+  );
+  await expect(
+    page.getByRole("heading", { name: "ECheng Dispatch" }),
+  ).toBeVisible();
+  await expect(page.locator('a[href="/en/watch/fixture/1002/2"]')).toBeVisible();
 });
