@@ -98,15 +98,19 @@ export function ChatInterface({
         <h2 className="font-semibold text-sm">{dictionary.chat.title}</h2>
         <div className="flex items-center gap-0.5">
           <Tooltip>
-            <TooltipTrigger asChild>
-              <Button variant="ghost" onClick={() => setMessages([])}>
-                <TrashIcon />
-                <span className="sr-only">{dictionary.chat.clear}</span>
-              </Button>
+            <TooltipTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => setMessages([])}
+                />
+              }
+            >
+              <TrashIcon />
+              <span className="sr-only">{dictionary.chat.clear}</span>
             </TooltipTrigger>
-            <TooltipContent className="z-100">
-              {dictionary.chat.clear}
-            </TooltipContent>
+            <TooltipContent>{dictionary.chat.clear}</TooltipContent>
           </Tooltip>
           <Button variant="ghost" onClick={toggle}>
             {isDesktop ? <ChevronsRightIcon /> : <XIcon />}

@@ -3,7 +3,6 @@
 import { Key, Loader2 } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
 import * as React from "react";
-import { toast } from "sonner";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,6 +12,7 @@ import {
   FieldLabel,
 } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { toast } from "@/components/ui/toast";
 import type { Messages } from "@/get-dictionary";
 import { authClient } from "@/lib/auth-client";
 import { cn } from "@/lib/utils";

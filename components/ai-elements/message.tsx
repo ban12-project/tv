@@ -15,7 +15,6 @@ import { ButtonGroup, ButtonGroupText } from "@/components/ui/button-group";
 import {
   Tooltip,
   TooltipContent,
-  TooltipProvider,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -67,7 +66,8 @@ export const MessageActions = ({
   </div>
 );
 
-export type MessageActionProps = ComponentProps<typeof Button> & {
+export type MessageActionProps = Omit<ComponentProps<typeof Button>, "children"> & {
+  children?: React.ReactNode;
   tooltip?: string;
   label?: string;
 };
@@ -89,14 +89,12 @@ export const MessageAction = ({
 
   if (tooltip) {
     return (
-      <TooltipProvider>
-        <Tooltip>
-          <TooltipTrigger asChild>{button}</TooltipTrigger>
-          <TooltipContent>
-            <p>{tooltip}</p>
-          </TooltipContent>
-        </Tooltip>
-      </TooltipProvider>
+      <Tooltip>
+        <TooltipTrigger render={button} />
+        <TooltipContent>
+          <p>{tooltip}</p>
+        </TooltipContent>
+      </Tooltip>
     );
   }
 
@@ -372,10 +370,12 @@ export function MessageAttachment({
       ) : (
         <>
           <Tooltip>
-            <TooltipTrigger asChild>
-              <div className="flex size-full shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground">
-                <PaperclipIcon className="size-4" />
-              </div>
+            <TooltipTrigger
+              render={
+                <div className="flex size-full shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground" />
+              }
+            >
+              <PaperclipIcon className="size-4" />
             </TooltipTrigger>
             <TooltipContent>
               <p>{attachmentLabel}</p>

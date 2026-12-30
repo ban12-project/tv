@@ -3,7 +3,7 @@
 import IntlMessageFormat from "intl-messageformat";
 import { Play, RotateCcw } from "lucide-react";
 import * as React from "react";
-import { toast } from "sonner";
+import { toast } from "@/components/ui/toast";
 import type { Messages } from "@/get-dictionary";
 import type { ContentKind } from "@/lib/adapters/types";
 import type {

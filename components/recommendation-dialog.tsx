@@ -2,7 +2,6 @@
 
 import { Loader2, ThumbsUp, Trash2 } from "lucide-react";
 import * as React from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -16,6 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { toast } from "@/components/ui/toast";
 import type { Messages } from "@/get-dictionary";
 import {
   type ActionState,
@@ -132,11 +132,11 @@ export function RecommendationDialog({
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>
-        <Button variant="outline" size="sm" className="gap-2">
-          <ThumbsUp className="h-4 w-4" />
-          {t.button}
-        </Button>
+      <DialogTrigger
+        render={<Button variant="outline" size="sm" className="gap-2" />}
+      >
+        <ThumbsUp data-icon="inline-start" />
+        {t.button}
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg bg-card text-card-foreground border-border shadow-2xl">
         <DialogHeader>

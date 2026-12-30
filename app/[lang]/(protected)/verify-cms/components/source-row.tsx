@@ -2,10 +2,10 @@
 
 import { Loader2, Trash2 } from "lucide-react";
 import { useActionState, useEffect } from "react";
-import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { TableCell, TableRow } from "@/components/ui/table";
+import { toast } from "@/components/ui/toast";
 import type { Messages } from "@/get-dictionary";
 import { deleteApiSource } from "@/lib/actions/cms";
 import type { SelectApiSource } from "@/lib/db/schema";
@@ -44,7 +44,7 @@ export default function SourceRow({
   }, [state, dictionary]);
 
   return (
-    <TableRow className="border-border hover:bg-muted data-[state=active]:bg-muted">
+    <TableRow className="border-border hover:bg-muted data-[selected]:bg-muted">
       <TableCell className="font-medium">{source.name}</TableCell>
       <TableCell className="font-mono text-xs text-muted-foreground break-all">
         {source.url}

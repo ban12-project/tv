@@ -2,9 +2,9 @@
 
 import { Loader2, LogIn, LogOut } from "lucide-react";
 import { useRouter } from "next/navigation";
-import { toast } from "sonner";
 import Link from "@/components/link";
 import { Button } from "@/components/ui/button";
+import { toast } from "@/components/ui/toast";
 import type { Messages } from "@/get-dictionary";
 import { authClient } from "@/lib/auth-client";
 
@@ -52,11 +52,14 @@ export function AuthButtons({ dictionary }: { dictionary: Messages["auth"] }) {
   }
 
   return (
-    <Button variant="ghost" size="icon" asChild title={dictionary.signIn.title}>
-      <Link href="/sign-in">
-        <LogIn className="h-4 w-4" />
-        <span className="sr-only">{dictionary.signIn.title}</span>
-      </Link>
+    <Button
+      variant="ghost"
+      size="icon"
+      render={<Link href="/sign-in" />}
+      title={dictionary.signIn.title}
+    >
+      <LogIn className="size-4" />
+      <span className="sr-only">{dictionary.signIn.title}</span>
     </Button>
   );
 }
