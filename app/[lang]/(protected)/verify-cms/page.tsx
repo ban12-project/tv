@@ -16,6 +16,7 @@ import { hasCmsAdmin, hasCmsAutoImport, hasCmsDiscovery } from "@/lib/features";
 import SourceForm from "./components/source-form";
 import SourceRow from "./components/source-row";
 
+// Authenticated CMS admin page that verifies session before rendering and reads live CMS sources.
 export const instant = false;
 
 export default async function VerifyCmsPage({
