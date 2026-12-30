@@ -1,16 +1,10 @@
 "use client";
 
-import {
-  ChevronLeft,
-  ChevronRight,
-  Info,
-  ListVideo,
-  MessageSquareWarning,
-} from "lucide-react";
+import { ChevronLeft, ChevronRight, Info, ListVideo } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
 import * as React from "react";
 import { useLocalStorage } from "usehooks-ts";
-import { showAdSkipFeedbackListToast } from "@/components/ad-skip-feedback-toast";
+import { AdSkipFeedbackPopover } from "@/components/ad-skip-feedback-toast";
 import { EpisodeCard } from "@/components/episode-card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -466,10 +460,6 @@ export default function WatchClient({
     });
   });
 
-  const handleOpenAdSkipFeedback = React.useCallback(() => {
-    showAdSkipFeedbackListToast(dictionary, adSkipFeedbackPayloads);
-  }, [adSkipFeedbackPayloads, dictionary]);
-
   const handleVideoMetadata = React.useEffectEvent(
     ({ width, height }: { width: number; height: number }) => {
       if (width <= 0 || height <= 0) return;
@@ -677,31 +667,25 @@ export default function WatchClient({
             {dictionary.watch["ad-skip-label"]}
           </Label>
           {persistenceEnabled ? (
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-7 w-7 rounded-full"
-              title={dictionary.watch["ad-feedback"].button}
-              onClick={handleOpenAdSkipFeedback}
-            >
-              <MessageSquareWarning className="h-4 w-4 text-muted-foreground" />
-              <span className="sr-only">
-                {dictionary.watch["ad-feedback"].button}
-              </span>
-            </Button>
+            <AdSkipFeedbackPopover
+              dictionary={dictionary}
+              payloads={adSkipFeedbackPayloads}
+            />
           ) : null}
           <Popover>
-            <PopoverTrigger asChild>
-              <Button
-                variant="ghost"
-                size="icon"
-                className="h-4 w-4 rounded-full"
-              >
-                <Info className="h-4 w-4 text-muted-foreground" />
-                <span className="sr-only">
-                  {dictionary.watch["ad-skip-info"]}
-                </span>
-              </Button>
+            <PopoverTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  className="h-4 w-4 rounded-full"
+                />
+              }
+            >
+              <Info className="h-4 w-4 text-muted-foreground" />
+              <span className="sr-only">
+                {dictionary.watch["ad-skip-info"]}
+              </span>
             </PopoverTrigger>
             <PopoverContent
               side="right"
@@ -723,14 +707,14 @@ export default function WatchClient({
             {showEpisodeList && (
               <TabsTrigger
                 value="episodes"
-                className="data-[state=active]:bg-muted data-[state=active]:text-foreground rounded-md px-6 py-2 transition-colors duration-200"
+                className="data-[selected]:bg-muted data-[selected]:text-foreground rounded-md px-6 py-2 transition-colors duration-200"
               >
                 {dictionary.watch["episode-list"]}
               </TabsTrigger>
             )}
             <TabsTrigger
               value="sources"
-              className="data-[state=active]:bg-muted data-[state=active]:text-foreground rounded-md px-6 py-2 transition-colors duration-200"
+              className="data-[selected]:bg-muted data-[selected]:text-foreground rounded-md px-6 py-2 transition-colors duration-200"
             >
               {dictionary.watch["sources-list"]}
             </TabsTrigger>

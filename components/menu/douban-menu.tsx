@@ -39,8 +39,8 @@ export function DoubanMenu({
     "1-50": initialItems,
   });
 
-  const handleTabChange = (value: string) => {
-    // If data already exists, update tab immediately without transition
+  const handleTabChange = (value: string | null) => {
+    if (!value) return;
     if (data[value]) {
       setActiveTab(value);
       return;
@@ -49,7 +49,6 @@ export function DoubanMenu({
     const range = RANGES.find((r) => r.label === value);
     if (!range) return;
 
-    // Update tab immediately so skeletons can show in the new tab
     setActiveTab(value);
 
     startTransition(async () => {
@@ -70,7 +69,7 @@ export function DoubanMenu({
             <TabsTrigger
               key={range.label}
               value={range.label}
-              className="rounded-full px-4 py-1.5 data-[state=active]:bg-foreground data-[state=active]:text-background transition-all"
+              className="rounded-full px-4 py-1.5 data-[selected]:bg-foreground data-[selected]:text-background transition-all"
             >
               {range.label}
             </TabsTrigger>
@@ -137,14 +136,12 @@ export function DoubanMenu({
                     <li key={item.id} className="row-span-1">
                       {variant === "desktop" ? (
                         <NavigationMenuLink
-                          asChild
+                          render={content}
                           className={cn(
                             navigationMenuTriggerStyle(),
                             "bg-transparent hover:bg-muted/50 focus:bg-muted/50 active:scale-[0.98] rounded-xl transition-all h-full w-full justify-start p-3 border border-transparent hover:border-border",
                           )}
-                        >
-                          {content}
-                        </NavigationMenuLink>
+                        />
                       ) : (
                         <div className="bg-transparent hover:bg-muted/50 focus:bg-muted/50 active:scale-[0.98] rounded-xl transition-all h-full w-full justify-start p-3 border border-transparent hover:border-border">
                           {content}

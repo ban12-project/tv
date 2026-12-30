@@ -1,20 +1,17 @@
 "use client";
 
-import { zodResolver } from "@hookform/resolvers/zod";
-import { Loader2, Plus } from "lucide-react";
+import { Plus } from "lucide-react";
 import * as React from "react";
-import { useForm } from "react-hook-form";
 import * as z from "zod";
 import { Button } from "@/components/ui/button";
 import {
-  Form,
-  FormControl,
-  FormField,
-  FormItem,
-  FormLabel,
-  FormMessage,
-} from "@/components/ui/form";
+  Field,
+  FieldError,
+  FieldGroup,
+  FieldLabel,
+} from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
 import type { Messages } from "@/get-dictionary";
 import { createApiSource } from "@/lib/actions/cms";
 import DiscoveryPanel from "./discovery-panel";
@@ -23,6 +20,11 @@ const initialState = {
   success: false,
   timestamp: 0,
   message: "",
+};
+
+type FieldErrors = {
+  name?: string;
+  url?: string;
 };
 
 export default function SourceForm({
@@ -43,32 +45,37 @@ export default function SourceForm({
     [dictionary],
   );
 
+  const [name, setName] = React.useState("");
+  const [url, setUrl] = React.useState("");
+  const [fieldErrors, setFieldErrors] = React.useState<FieldErrors>({});
+  const nameInputRef = React.useRef<HTMLInputElement>(null);
+
   const [state, dispatch, isPending] = React.useActionState(
     createApiSource,
     initialState,
   );
 
-  const form = useForm<z.infer<typeof formSchema>>({
-    resolver: zodResolver(formSchema),
-    defaultValues: {
-      name: "",
-      url: "",
-    },
-  });
-
-  const onSubmit: React.ReactEventHandler<
-    React.ComponentRef<"button">
-  > = async (e) => {
-    e.preventDefault();
-    const currentTarget = e.currentTarget;
-    const isValid = await form.trigger();
-    if (!isValid) return;
-    currentTarget.form?.requestSubmit();
-  };
-
   React.useEffect(() => {
-    if (state.success) form.reset();
-  }, [state, form.reset]);
+    if (state.success) {
+      setName("");
+      setUrl("");
+      setFieldErrors({});
+    }
+  }, [state]);
+
+  const handleSubmit = (event: React.FormEvent<HTMLFormElement>) => {
+    const parsed = formSchema.safeParse({ name: name.trim(), url: url.trim() });
+    if (!parsed.success) {
+      event.preventDefault();
+      const flattened = z.flattenError(parsed.error).fieldErrors;
+      setFieldErrors({
+        name: flattened.name?.[0],
+        url: flattened.url?.[0],
+      });
+      return;
+    }
+    setFieldErrors({});
+  };
 
   const actionError =
     state.error === "UNAUTHORIZED"
@@ -86,67 +93,81 @@ export default function SourceForm({
           dictionary={dictionary.discovery}
           autoImport={autoImport}
           existingUrls={existingUrls}
-          onSelect={(url) => {
-            form.setValue("name", new URL(url).hostname, {
-              shouldValidate: true,
+          onSelect={(selectedUrl) => {
+            setName(new URL(selectedUrl).hostname);
+            setUrl(selectedUrl);
+            setFieldErrors({});
+            requestAnimationFrame(() => {
+              nameInputRef.current?.focus();
+              nameInputRef.current?.select();
             });
-            form.setValue("url", url, { shouldValidate: true });
-            form.setFocus("name", { shouldSelect: true });
           }}
         />
       )}
-      <Form {...form}>
-        <form
-          action={dispatch}
-          className="flex flex-wrap gap-4 w-full items-end border p-4 rounded-lg bg-secondary border-border"
-        >
-          <FormField
-            control={form.control}
-            name="name"
-            render={({ field }) => (
-              <FormItem className="w-full sm:flex-1">
-                <FormLabel>{dictionary.name}</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder={dictionary["source-name"]}
-                    className="bg-background"
-                    {...field}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <FormField
-            control={form.control}
-            name="url"
-            render={({ field }) => (
-              <FormItem className="w-full sm:flex-2">
-                <FormLabel>{dictionary["api-url"]}</FormLabel>
-                <FormControl>
-                  <Input
-                    placeholder={dictionary["api-url-placeholder"]}
-                    className="bg-background"
-                    {...field}
-                  />
-                </FormControl>
-                <FormMessage />
-              </FormItem>
-            )}
-          />
-          <Button type="submit" disabled={isPending} onClick={onSubmit}>
+      <form
+        action={dispatch}
+        onSubmit={handleSubmit}
+        className="w-full border p-4 rounded-lg bg-secondary border-border"
+      >
+        <FieldGroup className="gap-4 sm:flex-row sm:items-end">
+          <Field
+            data-invalid={fieldErrors.name ? true : undefined}
+            className="sm:flex-1"
+          >
+            <FieldLabel htmlFor="source-name">{dictionary.name}</FieldLabel>
+            <Input
+              ref={nameInputRef}
+              id="source-name"
+              name="name"
+              value={name}
+              onChange={(event) => {
+                setName(event.target.value);
+                if (fieldErrors.name) {
+                  setFieldErrors((prev) => ({ ...prev, name: undefined }));
+                }
+              }}
+              aria-invalid={fieldErrors.name ? true : undefined}
+              placeholder={dictionary["source-name"]}
+              className="bg-background"
+            />
+            {fieldErrors.name && <FieldError>{fieldErrors.name}</FieldError>}
+          </Field>
+          <Field
+            data-invalid={fieldErrors.url ? true : undefined}
+            className="sm:flex-2"
+          >
+            <FieldLabel htmlFor="source-url">
+              {dictionary["api-url"]}
+            </FieldLabel>
+            <Input
+              id="source-url"
+              name="url"
+              value={url}
+              onChange={(event) => {
+                setUrl(event.target.value);
+                if (fieldErrors.url) {
+                  setFieldErrors((prev) => ({ ...prev, url: undefined }));
+                }
+              }}
+              aria-invalid={fieldErrors.url ? true : undefined}
+              placeholder={dictionary["api-url-placeholder"]}
+              className="bg-background"
+            />
+            {fieldErrors.url && <FieldError>{fieldErrors.url}</FieldError>}
+          </Field>
+          <Button type="submit" disabled={isPending} className="shrink-0">
             {isPending ? (
-              <Loader2 className="h-4 w-4 animate-spin mr-2" />
+              <Spinner data-icon="inline-start" />
             ) : (
-              <Plus className="h-4 w-4 mr-2" />
+              <Plus data-icon="inline-start" />
             )}
             {dictionary["add-source"]}
           </Button>
-          <FormMessage className="w-full">
-            {!state.success ? actionError : ""}
-          </FormMessage>
-        </form>
-      </Form>
+        </FieldGroup>
+        {!state.success && actionError && (
+          <FieldError className="mt-3">{actionError}</FieldError>
+        )}
+      </form>
     </>
   );
 }

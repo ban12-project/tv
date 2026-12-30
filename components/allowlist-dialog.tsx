@@ -2,7 +2,6 @@
 
 import { Loader2, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import * as React from "react";
-import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -21,6 +20,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { toast } from "@/components/ui/toast";
 import type { Messages } from "@/get-dictionary";
 import { addToAllowList, removeFromAllowList } from "@/lib/actions";
 
@@ -57,11 +57,13 @@ export function AllowlistDialog({
 
   return (
     <Dialog>
-      <DialogTrigger asChild>
-        <Button variant="ghost" size="sm" className="gap-2 text-foreground">
-          <ShieldCheck className="h-4 w-4" />
-          {dictionary.allowlist.button}
-        </Button>
+      <DialogTrigger
+        render={
+          <Button variant="ghost" size="sm" className="gap-2 text-foreground" />
+        }
+      >
+        <ShieldCheck data-icon="inline-start" />
+        {dictionary.allowlist.button}
       </DialogTrigger>
       <DialogContent className="sm:max-w-lg border-border bg-background/80 backdrop-blur-2xl text-foreground">
         <DialogHeader>

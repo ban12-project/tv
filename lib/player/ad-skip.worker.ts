@@ -36,9 +36,7 @@ export type AdSkipWorkerRequest =
     };
 
 export type AdSkipWorkerResult =
-  | SkipRange[]
-  | SkipRangeParseStatusResult
-  | PlaylistRewriteResult;
+  SkipRange[] | SkipRangeParseStatusResult | PlaylistRewriteResult;
 
 export type AdSkipWorkerResponse =
   | {

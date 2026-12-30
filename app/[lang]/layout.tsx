@@ -3,7 +3,7 @@ import type { Metadata, Viewport } from "next";
 import "../globals.css";
 import { ThemeProvider } from "next-themes";
 import { LocaleProvider } from "@/components/i18n";
-import { Toaster } from "@/components/ui/sonner";
+import { Toaster } from "@/components/ui/toast";
 import { WebVitals } from "@/components/web-vitals";
 import { getDictionary } from "@/get-dictionary";
 import { i18n, type Locale } from "@/i18n-config";
@@ -88,18 +88,19 @@ export default async function RootLayout({
           enableSystem
           disableTransitionOnChange
         >
-          <LocaleProvider locale={lang as Locale} i18n={i18n}>
-            {gaId ? <WebVitals /> : null}
-            <JsonLdScript
-              data={siteJsonLd({
-                lang: lang as Locale,
-                name: messages["brand-name"],
-                description: messages["root-description"],
-              })}
-            />
-            {children}
-          </LocaleProvider>
-          <Toaster />
+          <Toaster>
+            <LocaleProvider locale={lang as Locale} i18n={i18n}>
+              {gaId ? <WebVitals /> : null}
+              <JsonLdScript
+                data={siteJsonLd({
+                  lang: lang as Locale,
+                  name: messages["brand-name"],
+                  description: messages["root-description"],
+                })}
+              />
+              {children}
+            </LocaleProvider>
+          </Toaster>
         </ThemeProvider>
       </body>
       {gaId ? <GoogleAnalytics gaId={gaId} /> : null}
