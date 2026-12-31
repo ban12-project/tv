@@ -3,6 +3,11 @@ on:
   schedule:
     - cron: "17 * * * *"
   workflow_dispatch:
+    inputs:
+      retry_rejected:
+        description: Recheck rejected video metadata before its daily retry
+        type: boolean
+        default: false
 
 permissions: {}
 concurrency:
@@ -14,15 +19,26 @@ jobs:
     if: github.ref == 'refs/heads/main' && vars.CATALOG_SYNC_ORIGIN != ''
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      ORIGIN: ${{ vars.CATALOG_SYNC_ORIGIN }}
+      SYNC_SECRET: ${{ secrets.CATALOG_SYNC_SECRET }}
     steps:
-      - name: Refresh public titles and send pending IndexNow updates
-        env:
-          ORIGIN: ${{ vars.CATALOG_SYNC_ORIGIN }}
-          SYNC_SECRET: ${{ secrets.CATALOG_SYNC_SECRET }}
+      - name: Validate sync settings
+        id: settings
         run: |
           set -eu
           [[ "$ORIGIN" =~ ^https://[a-zA-Z0-9.-]+$ ]]
           test "${#SYNC_SECRET}" -ge 32
-          curl --silent --show-error --fail-with-body --max-time 240 \
+      - name: Refresh public titles and send pending IndexNow updates
+        run: |
+          curl --silent --show-error --fail-with-body --max-time 110 \
             --request POST --header "Authorization: Bearer ${SYNC_SECRET}" \
-            "${ORIGIN}/api/catalog/sync"
+            "${ORIGIN}/api/catalog/sync?phase=catalog"
+      - name: Verify video metadata even if a catalog source was unavailable
+        if: ${{ !cancelled() && steps.settings.outcome == 'success' }}
+        env:
+          RETRY: ${{ inputs.retry_rejected && '1' || '0' }}
+        run: |
+          curl --silent --show-error --fail-with-body --max-time 110 \
+            --request POST --header "Authorization: Bearer ${SYNC_SECRET}" \
+            "${ORIGIN}/api/catalog/sync?phase=videos&retryRejected=${RETRY}"

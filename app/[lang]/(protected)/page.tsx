@@ -1,8 +1,8 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { Suspense } from "react";
 import { HomeSearch } from "@/components/home-search";
-import Link from "@/components/link";
 import { SearchTagline } from "@/components/search-tagline";
 import { getDictionary, type Messages } from "@/get-dictionary";
 import type { Locale } from "@/i18n-config";
@@ -90,13 +90,19 @@ async function HomeSearchWithInitialResults({
       initialResults={initialResults}
     >
       <Suspense fallback={null}>
-        <PublicTitles dictionary={dictionary} />
+        <PublicTitles lang={lang} dictionary={dictionary} />
       </Suspense>
     </HomeSearch>
   );
 }
 
-async function PublicTitles({ dictionary }: { dictionary: Messages }) {
+async function PublicTitles({
+  lang,
+  dictionary,
+}: {
+  lang: Locale;
+  dictionary: Messages;
+}) {
   const catalog = await getPublicCatalog();
   if (!catalog?.length) return null;
 
@@ -111,8 +117,8 @@ async function PublicTitles({ dictionary }: { dictionary: Messages }) {
       <div className="flex min-w-0 gap-4 overflow-x-auto py-2 no-scrollbar">
         {catalog.slice(0, 20).map(({ path, title }) => (
           <Link
-            key={path}
-            href={path}
+            key={`/${lang}${path}`}
+            href={`/${lang}${path}`}
             prefetch={false}
             className="block max-w-52 shrink-0 truncate underline decoration-muted-foreground/35 underline-offset-4 transition-colors hover:text-primary focus-visible:text-primary"
           >

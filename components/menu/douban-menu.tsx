@@ -3,6 +3,7 @@
 import * as React from "react";
 import { CMSImage } from "@/components/cms-image";
 import Link from "@/components/link";
+import { Button } from "@/components/ui/button";
 import {
   NavigationMenuContent,
   NavigationMenuLink,
@@ -24,45 +25,40 @@ const RANGES = [
   { label: "201-250", start: 200, count: 50 },
 ];
 
-export function DoubanMenu({
-  initialItems,
-  dictionary,
-  variant = "desktop",
-}: {
-  initialItems: DoubanItem[];
+type RankingProps = {
   dictionary: Messages;
-  variant?: "desktop" | "mobile";
-}) {
-  const [isPending, startTransition] = React.useTransition();
-  const [activeTab, setActiveTab] = React.useState("1-50");
-  const [data, setData] = React.useState<Record<string, DoubanItem[]>>({
-    "1-50": initialItems,
-  });
+  variant: "desktop" | "mobile";
+};
 
-  const handleTabChange = (value: string | null) => {
-    if (!value) return;
-    if (data[value]) {
-      setActiveTab(value);
-      return;
-    }
+// The navigation popup mounts its content only when opened. Keep this optional
+// network request out of the response stream for every home and watch page.
+function RankingTabs({ dictionary, variant }: RankingProps) {
+  const [activeTab, setActiveTab] = React.useState(RANGES[0].label);
+  const [data, setData] = React.useState<Record<string, DoubanItem[]>>({});
+  const items = data[activeTab];
 
-    const range = RANGES.find((r) => r.label === value);
-    if (!range) return;
+  React.useEffect(() => {
+    const range = RANGES.find((r) => r.label === activeTab);
+    if (!range || items) return;
+    let current = true;
+    getDoubanTop250(range.start, range.count)
+      .catch(() => [])
+      .then((result) => {
+        if (current) setData((prev) => ({ ...prev, [activeTab]: result }));
+      });
+    return () => {
+      current = false;
+    };
+  }, [activeTab, items]);
 
-    setActiveTab(value);
-
-    startTransition(async () => {
-      try {
-        const result = await getDoubanTop250(range.start, range.count);
-        setData((prev) => ({ ...prev, [value]: result }));
-      } catch (error) {
-        console.error(`Failed to fetch douban range ${value}:`, error);
-      }
-    });
-  };
-
-  const renderContent = () => (
-    <Tabs value={activeTab} className="w-full" onValueChange={handleTabChange}>
+  return (
+    <Tabs
+      value={activeTab}
+      className="w-full"
+      onValueChange={(value) => {
+        if (value) setActiveTab(value);
+      }}
+    >
       <div className="px-4 py-2 border-b border-border/50">
         <TabsList className="w-full justify-start overflow-x-auto flex-nowrap bg-transparent gap-1 h-auto p-0">
           {RANGES.map((range) => (
@@ -83,86 +79,107 @@ export function DoubanMenu({
           className="outline-none"
         >
           <ul className="grid gap-3 p-4 w-[calc(100vw-2rem)] md:w-150 lg:w-200 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 max-h-[60vh] overflow-y-auto custom-scrollbar min-h-75">
-            {isPending || !data[range.label]
-              ? Array.from({ length: 12 }).map((_, i) => (
-                  <li
-                    key={`skeleton-${range.label}-${i}`}
-                    className="p-3 flex gap-3"
+            {!data[range.label] ? (
+              Array.from({ length: 12 }).map((_, i) => (
+                <li
+                  key={`skeleton-${range.label}-${i}`}
+                  className="p-3 flex gap-3"
+                >
+                  <Skeleton className="shrink-0 w-16 aspect-2/3 rounded-md" />
+                  <div className="flex flex-col gap-2 flex-1">
+                    <Skeleton className="h-4 w-3/4" />
+                    <Skeleton className="h-3 w-1/2" />
+                    <Skeleton className="h-10 w-full" />
+                  </div>
+                </li>
+              ))
+            ) : data[range.label].length === 0 ? (
+              <li className="col-span-full flex flex-col items-center justify-center gap-3">
+                <p role="status">{dictionary.header["ranking-unavailable"]}</p>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    setData((prev) => {
+                      const next = { ...prev };
+                      delete next[range.label];
+                      return next;
+                    });
+                  }}
+                >
+                  {dictionary.common.retry}
+                </Button>
+              </li>
+            ) : (
+              data[range.label].map((item) => {
+                const content = (
+                  <Link
+                    href={`?q=${encodeURIComponent(item.title)}`}
+                    className="flex flex-row gap-3 h-full items-start"
                   >
-                    <Skeleton className="shrink-0 w-16 aspect-2/3 rounded-md" />
-                    <div className="flex flex-col gap-2 flex-1">
-                      <Skeleton className="h-4 w-3/4" />
-                      <Skeleton className="h-3 w-1/2" />
-                      <Skeleton className="h-10 w-full" />
+                    <div className="shrink-0 rounded-md overflow-hidden w-16 aspect-2/3 relative bg-muted shadow-sm">
+                      <CMSImage
+                        src={item.cover_url}
+                        alt={item.title}
+                        fill
+                        className="object-cover"
+                      />
                     </div>
-                  </li>
-                ))
-              : data[range.label]?.map((item) => {
-                  const content = (
-                    <Link
-                      href={`?q=${encodeURIComponent(item.title)}`}
-                      className="flex flex-row gap-3 h-full items-start"
-                    >
-                      <div className="shrink-0 rounded-md overflow-hidden w-16 aspect-2/3 relative bg-muted shadow-sm">
-                        <CMSImage
-                          src={item.cover_url}
-                          alt={item.title}
-                          fill
-                          className="object-cover"
-                        />
+                    <div className="flex flex-col gap-1 min-w-0 text-left">
+                      <div className="flex items-center gap-2">
+                        <span className="text-sm font-bold leading-none truncate block">
+                          {item.title}
+                        </span>
+                        <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-yellow-500/20 text-yellow-600 dark:text-yellow-400 font-mono">
+                          {item.rating.value}
+                        </span>
                       </div>
-                      <div className="flex flex-col gap-1 min-w-0 text-left">
-                        <div className="flex items-center gap-2">
-                          <span className="text-sm font-bold leading-none truncate block">
-                            {item.title}
-                          </span>
-                          <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-yellow-500/20 text-yellow-600 dark:text-yellow-400 font-mono">
-                            {item.rating.value}
-                          </span>
-                        </div>
-                        <p className="text-xs text-muted-foreground line-clamp-3">
-                          {item.card_subtitle}
+                      <p className="text-xs text-muted-foreground line-clamp-3">
+                        {item.card_subtitle}
+                      </p>
+                      {item.description && (
+                        <p className="text-[10px] text-muted-foreground/60 italic truncate">
+                          "{item.description}"
                         </p>
-                        {item.description && (
-                          <p className="text-[10px] text-muted-foreground/60 italic truncate">
-                            "{item.description}"
-                          </p>
-                        )}
-                      </div>
-                    </Link>
-                  );
-
-                  return (
-                    <li key={item.id} className="row-span-1">
-                      {variant === "desktop" ? (
-                        <NavigationMenuLink
-                          render={content}
-                          className={cn(
-                            navigationMenuTriggerStyle(),
-                            "bg-transparent hover:bg-muted/50 focus:bg-muted/50 active:scale-[0.98] rounded-xl transition-all h-full w-full justify-start p-3 border border-transparent hover:border-border",
-                          )}
-                        />
-                      ) : (
-                        <div className="bg-transparent hover:bg-muted/50 focus:bg-muted/50 active:scale-[0.98] rounded-xl transition-all h-full w-full justify-start p-3 border border-transparent hover:border-border">
-                          {content}
-                        </div>
                       )}
-                    </li>
-                  );
-                })}
+                    </div>
+                  </Link>
+                );
+
+                return (
+                  <li key={item.id} className="row-span-1">
+                    {variant === "desktop" ? (
+                      <NavigationMenuLink
+                        render={content}
+                        className={cn(
+                          navigationMenuTriggerStyle(),
+                          "bg-transparent hover:bg-muted/50 focus:bg-muted/50 active:scale-[0.98] rounded-xl transition-all h-full w-full justify-start p-3 border border-transparent hover:border-border",
+                        )}
+                      />
+                    ) : (
+                      <div className="bg-transparent hover:bg-muted/50 focus:bg-muted/50 active:scale-[0.98] rounded-xl transition-all h-full w-full justify-start p-3 border border-transparent hover:border-border">
+                        {content}
+                      </div>
+                    )}
+                  </li>
+                );
+              })
+            )}
           </ul>
         </TabsContent>
       ))}
     </Tabs>
   );
+}
 
+export function DoubanMenu({ dictionary, variant }: RankingProps) {
+  const content = <RankingTabs dictionary={dictionary} variant={variant} />;
   if (variant === "mobile") {
     return (
       <div className="flex flex-col text-center w-full">
         <h3 className="px-4 py-3 text-2xl font-semibold text-foreground border-b border-border/50 mb-2">
           {dictionary.header["douban-top250"]}
         </h3>
-        {renderContent()}
+        {content}
       </div>
     );
   }
@@ -173,7 +190,7 @@ export function DoubanMenu({
         {dictionary.header["douban-top250"]}
       </NavigationMenuTrigger>
       <NavigationMenuContent className="overflow-hidden rounded-2xl border-border/50 shadow-2xl">
-        {renderContent()}
+        {content}
       </NavigationMenuContent>
     </>
   );

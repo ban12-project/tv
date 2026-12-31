@@ -20,8 +20,7 @@ export function getIndexNowConfig() {
   // Use only the configured public origin, never a request's Host header.
   const site = URL.parse(getPublicHostUrl());
   if (
-    !site ||
-    site.protocol !== "https:" ||
+    site?.protocol !== "https:" ||
     site.href !== `${site.origin}/` ||
     site.port ||
     !site.hostname.includes(".") ||

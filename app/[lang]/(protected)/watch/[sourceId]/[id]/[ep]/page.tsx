@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { type ComponentProps, Suspense, ViewTransition } from "react";
-import Link from "@/components/link";
 import { RecommendationDialog } from "@/components/recommendation-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import WatchClient from "@/components/watch-client";
@@ -300,7 +300,7 @@ export default async function WatchPage({ params }: Props) {
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm md:text-base text-muted-foreground font-medium tabular-nums">
             <Link
-              href={titlePath}
+              href={`/${lang}${titlePath}`}
               prefetch={false}
               className="font-semibold text-primary hover:underline"
             >

@@ -7,7 +7,6 @@ import { SearchDialog } from "@/components/search-dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import type { Messages } from "@/get-dictionary";
 import { getAllowList } from "@/lib/actions";
-import { getDoubanTop250 } from "@/lib/actions/douban";
 import { getRecommendations } from "@/lib/actions/recommendations";
 import { getCurrentSession } from "@/lib/auth-utils";
 import {
@@ -76,31 +75,12 @@ async function HeaderMenu({ messages }: { messages: Messages }) {
   await io();
   const authEnabled = hasAuth();
   const doubanEnabled = hasDoubanTop250();
-  const [recommendationsResult, doubanResult] = await Promise.allSettled([
-    getRecommendations(),
-    doubanEnabled ? getDoubanTop250(0, 50) : [],
-  ]);
-  const recommendations =
-    recommendationsResult.status === "fulfilled"
-      ? recommendationsResult.value
-      : [];
-  const doubanItems =
-    doubanResult.status === "fulfilled" ? doubanResult.value : [];
-  if (recommendationsResult.status === "rejected") {
-    console.error(
-      "Failed to load header recommendations:",
-      recommendationsResult.reason,
-    );
-  }
-  if (doubanResult.status === "rejected") {
-    console.error("Failed to load header ranking:", doubanResult.reason);
-  }
+  const recommendations = await getRecommendations().catch(() => []);
 
   if (!authEnabled) {
     return (
       <Menu
         recommendations={recommendations}
-        doubanItems={doubanItems}
         dictionary={messages}
         doubanEnabled={doubanEnabled}
         cmsAdminEnabled={false}
@@ -113,7 +93,6 @@ async function HeaderMenu({ messages }: { messages: Messages }) {
       fallback={
         <Menu
           recommendations={recommendations}
-          doubanItems={doubanItems}
           dictionary={messages}
           doubanEnabled={doubanEnabled}
           cmsAdminEnabled={false}
@@ -122,7 +101,6 @@ async function HeaderMenu({ messages }: { messages: Messages }) {
     >
       <SuspendedMenu
         recommendations={recommendations}
-        doubanItems={doubanItems}
         dictionary={messages}
         doubanEnabled={doubanEnabled}
         authEnabled={authEnabled}
@@ -157,13 +135,11 @@ async function HeaderAuth({ messages }: { messages: Messages }) {
 
 async function SuspendedMenu({
   recommendations,
-  doubanItems,
   dictionary,
   doubanEnabled,
   authEnabled,
 }: {
   recommendations: Awaited<ReturnType<typeof getRecommendations>>;
-  doubanItems: Awaited<ReturnType<typeof getDoubanTop250>>;
   dictionary: Messages;
   doubanEnabled: boolean;
   authEnabled: boolean;
@@ -173,7 +149,6 @@ async function SuspendedMenu({
   return (
     <Menu
       recommendations={recommendations}
-      doubanItems={doubanItems}
       dictionary={dictionary}
       doubanEnabled={doubanEnabled}
       cmsAdminEnabled={hasCmsAdmin() && isRealUser}

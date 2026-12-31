@@ -110,6 +110,12 @@ test("the page and video verifier use the same corrections without bypassing hos
     fetchMock.mock.mockImplementation(
       async () => new Response(null, { status: 500 }),
     );
+    await expect(verifyVideo(video, hosts)).rejects.toThrow(
+      "Temporary thumbnail failure",
+    );
+    fetchMock.mock.mockImplementation(
+      async () => new Response(null, { status: 404 }),
+    );
     expect(await verifyVideo(video, hosts)).toBeNull();
     fetchMock.mock.mockImplementation(
       async () =>
@@ -122,5 +128,65 @@ test("the page and video verifier use the same corrections without bypassing hos
     });
   } finally {
     fetchMock.mock.restore();
+  }
+});
+
+test("completed short series use only explicit facts after all synopsis sources", () => {
+  const work = {
+    ...item,
+    type_name: "短剧",
+    vod_name: "山海之间",
+    vod_remarks: "已完结",
+  };
+  for (const type_name of ["短剧", "AI漫剧"]) {
+    const drama = { ...work, type_name };
+    expect(catalogMetadata(drama).description).toBe(
+      `《山海之间》是 2026 年的${type_name}，片源标注已完结。`,
+    );
+    expect(catalogMetadata({ ...drama, vod_blurb: "源简介" }).description).toBe(
+      "源简介",
+    );
+  }
+  for (const change of [
+    { type_name: "电影" },
+    { vod_year: "2026年" },
+    { vod_remarks: "更新至第2集" },
+    { vod_name: "  " },
+  ]) {
+    expect(catalogMetadata({ ...work, ...change }).description).toBe("");
+  }
+  const series = {
+    ...work,
+    type_name: "国产剧",
+    vod_area: "中国大陆",
+    vod_lang: "汉语普通话",
+    vod_content: "暂无剧情简介",
+  };
+  expect(catalogMetadata(series).description).toContain("汉语普通话");
+  expect(catalogMetadata({ ...series, vod_lang: "" }).description).toBe("");
+  const edited = {
+    ...work,
+    type_name: "AI漫剧",
+    vod_name: "烽火硝烟，百兽同护归乡路4",
+  } as const;
+  expect(catalogMetadata(edited).description).toBe(
+    catalog.dramas["2026"][edited.vod_name],
+  );
+});
+
+test("repeated CMS error markers are accepted only on the reviewed poster", () => {
+  const entry = catalog.posters.find((p) => p.doubanId === "38394537");
+  if (!entry) throw new Error("Missing reviewed poster");
+  const work = {
+    ...item,
+    vod_name: entry.title,
+    vod_douban_id: entry.doubanId,
+  };
+  expect(
+    catalogMetadata({ ...work, vod_pic: `${entry.original}#err#err` }).image,
+  ).toBe(entry.replacement);
+  for (const suffix of ["?token=example", "#different", "#errOther"]) {
+    const vod_pic = entry.original + suffix;
+    expect(catalogMetadata({ ...work, vod_pic }).image).toBe(vod_pic);
   }
 });

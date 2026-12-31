@@ -1,7 +1,7 @@
 import { Film, Play } from "lucide-react";
 import type { Metadata } from "next";
+import Link from "next/link";
 import { CMSImage } from "@/components/cms-image";
-import Link from "@/components/link";
 import { buttonVariants } from "@/components/ui/button";
 import { getDictionary } from "@/get-dictionary";
 import type { Locale } from "@/i18n-config";
@@ -110,7 +110,7 @@ export default async function TitlePage({ params }: Props) {
           </h1>
           <Link
             prefetch={false}
-            href={`${path}/1`}
+            href={`/${lang}${path}/1`}
             className={buttonVariants({ size: "lg" })}
           >
             <Play fill="currentColor" />
@@ -155,7 +155,7 @@ export default async function TitlePage({ params }: Props) {
               <li key={label(index + 1)}>
                 <Link
                   prefetch={false}
-                  href={`${path}/${index + 1}`}
+                  href={`/${lang}${path}/${index + 1}`}
                   className={buttonVariants({
                     variant: "secondary",
                     className: "w-full tabular-nums",

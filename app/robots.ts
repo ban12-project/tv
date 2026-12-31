@@ -2,7 +2,7 @@ import type { MetadataRoute } from "next";
 import { connection } from "next/server";
 import { videoShards } from "@/lib/db/video-sitemap";
 import { getAccessMode, hasDatabase } from "@/lib/features";
-import { absoluteUrl, getPublicHostUrl } from "@/lib/seo";
+import { absoluteUrl } from "@/lib/seo";
 import { thumbnailHosts } from "@/lib/video-sitemap";
 
 export default async function robots(): Promise<MetadataRoute.Robots> {
@@ -11,7 +11,6 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
   if (getAccessMode() !== "public") {
     return {
       rules: { userAgent: "*", disallow: "/" },
-      host: getPublicHostUrl(),
     };
   }
 
@@ -38,6 +37,5 @@ export default async function robots(): Promise<MetadataRoute.Robots> {
       ],
     },
     sitemap,
-    host: getPublicHostUrl(),
   };
 }

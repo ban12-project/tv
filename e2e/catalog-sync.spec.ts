@@ -66,7 +66,7 @@ test("refreshes the newest page, retries an unavailable page, then wraps", async
   expect(await store.getCatalogPage()).toBe(2);
   offline = false;
   await syncSource(store, source, undefined, true);
-  expect(pages).toEqual([1, 1, 2, 1, 2]);
+  expect(pages).toEqual([1, 1, 2, 2, 1, 2]);
   expect(await store.getCatalogPage()).toBe(1);
   expect(store.writes).toEqual([["1"], ["1"], ["1"], ["1"], ["2"]]);
 });
@@ -116,7 +116,10 @@ test("shard indexes use actual timestamps, stable part URLs and localized altern
 test("no scheduled writes without configuration, no public key or episode shards in private mode", async ({
   request,
 }) => {
-  expect((await request.post("/api/catalog/sync")).status()).toBe(404);
+  for (const suffix of ["", "?phase=catalog", "?phase=videos&retryRejected=1"])
+    expect((await request.post(`/api/catalog/sync${suffix}`)).status()).toBe(
+      404,
+    );
   expect((await request.get("/indexnow-key.txt")).status()).toBe(404);
   const response = await request.get("/sitemap.xml?part=0");
   const home = await request.get("/sitemap.xml?part=home");
@@ -127,4 +130,72 @@ test("no scheduled writes without configuration, no public key or episode shards
     expect(await response.text()).not.toContain("<loc>");
     expect(await home.text()).not.toContain("<loc>");
   }
+});
+
+test("retries empty reads once and reports the failing phase without advancing", async () => {
+  const store = mockStore();
+  let attempts = 0;
+  const source = {
+    id: "fixture",
+    adapter: {
+      getEpisodeCounts: async () => (++attempts === 1 ? [] : [item]),
+      getCatalogPage: async () => null,
+    },
+  };
+  const touched: string[] = [];
+  const result = await syncSource(
+    store,
+    source,
+    new Set(["1"]),
+    true,
+    (sourceId, id) => touched.push(`${sourceId}/${id}`),
+  );
+  expect(touched).toEqual(["fixture/1"]);
+  expect(result).toEqual({
+    changed: 1,
+    incomplete: true,
+    failure: "latest",
+  });
+  expect(attempts).toBe(2);
+  expect(store.writes).toEqual([["1"]]);
+  expect(await store.getCatalogPage()).toBe(1);
+});
+
+test("drains a bounded backlog, stops on a rejected batch and respects in-flight revisions", async () => {
+  const queue = Array.from({ length: 10500 }, (_, i) => ({
+    ...episode,
+    id: i + 1,
+    path: `/watch/fixture/${i + 1}/1`,
+  }));
+  const store = {
+    ...mockStore(),
+    getPendingCatalogEntries: async (limit: number) => queue.slice(0, limit),
+    acknowledgeCatalogEntries: async (
+      rows: readonly { id: number; revision: number }[],
+    ) => queue.splice(0, rows.length).length,
+  };
+  let calls = 0;
+  const sent = await flushNotifications(store, async (paths) => {
+    expect(paths.length).toBe(2000);
+    return ++calls < 2;
+  });
+  expect(sent).toEqual({ acknowledged: 2000, retry: true });
+  expect(queue[0].id).toBe(2001);
+  expect(
+    await flushNotifications(
+      { ...store, acknowledgeCatalogEntries: async () => 0 },
+      async () => true,
+    ),
+  ).toEqual({ acknowledged: 0, retry: false });
+  expect(queue[0].id).toBe(2001);
+  expect(await flushNotifications(store, async () => true)).toEqual({
+    acknowledged: 8000,
+    retry: false,
+  });
+  expect(queue).toHaveLength(500);
+  expect(await flushNotifications(store, async () => true)).toEqual({
+    acknowledged: 500,
+    retry: false,
+  });
+  expect(queue).toHaveLength(0);
 });
