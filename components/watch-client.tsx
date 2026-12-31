@@ -707,14 +707,14 @@ export default function WatchClient({
             {showEpisodeList && (
               <TabsTrigger
                 value="episodes"
-                className="data-[selected]:bg-muted data-[selected]:text-foreground rounded-md px-6 py-2 transition-colors duration-200"
+                className="data-[selected]:bg-muted data-[selected]:text-foreground rounded-md px-2 py-2 transition-colors duration-200 sm:px-6"
               >
                 {dictionary.watch["episode-list"]}
               </TabsTrigger>
             )}
             <TabsTrigger
               value="sources"
-              className="data-[selected]:bg-muted data-[selected]:text-foreground rounded-md px-6 py-2 transition-colors duration-200"
+              className="data-[selected]:bg-muted data-[selected]:text-foreground rounded-md px-2 py-2 transition-colors duration-200 sm:px-6"
             >
               {dictionary.watch["sources-list"]}
             </TabsTrigger>
@@ -766,13 +766,13 @@ export default function WatchClient({
                   type="button"
                   onClick={() => handleSourceChange(source.sourceId)}
                   className={cn(
-                    "w-full justify-around group hover:bg-accent",
+                    "h-auto w-full min-w-0 flex-col gap-0.5 py-2 whitespace-normal hover:bg-accent",
                     activeSourceId === source.sourceId
                       ? "bg-accent text-accent-foreground"
                       : "bg-muted text-muted-foreground",
                   )}
                 >
-                  {source.name}
+                  <span className="w-full wrap-anywhere">{source.name}</span>
                   <span className="text-xs text-neutral-500">
                     {source.episodes.length} {dictionary.watch.episodes}
                   </span>

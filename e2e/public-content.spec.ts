@@ -129,6 +129,29 @@ test.describe("public content", () => {
     await expect(page).toHaveURL(/watch\/preferred\/2002\/1$/);
   });
 
+  test("source names and episode counts fit inside narrow buttons", async ({
+    page,
+  }) => {
+    // Three 128px columns with two 8px gaps and 8px page gutters.
+    await page.setViewportSize({ width: 416, height: 844 });
+    await page.goto("/en/watch/fixture/2001/1");
+    const source = page.getByRole("button", { name: /Preferred CMS 1 Logs/ });
+    await expect(source).toBeVisible();
+    const fits = await source.evaluate((button) => {
+      const bounds = button.getBoundingClientRect();
+      const content = document.createRange();
+      content.selectNodeContents(button);
+      const text = content.getBoundingClientRect();
+      return (
+        text.left >= bounds.left &&
+        text.right <= bounds.right &&
+        text.top >= bounds.top &&
+        text.bottom <= bounds.bottom
+      );
+    });
+    expect(fits).toBe(true);
+  });
+
   test("opens a watch page from search results", async ({ page }) => {
     await page.goto("/en?q=bullet");
 
