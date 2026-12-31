@@ -35,6 +35,42 @@ declare global {
   }
 }
 
+test("Space toggles playback once per press with native controls focused", async ({
+  page,
+}) => {
+  test.skip(process.env.ACCESS_MODE !== "public", "requires public playback");
+
+  // Give the browser a real video track so its native Space handling runs.
+  // Mocking play(), pause() or paused would hide a second toggle on keyup.
+  await page.addInitScript(() => {
+    const video = HTMLVideoElement.prototype;
+    Object.defineProperty(video, "webkitCurrentPlaybackTargetIsWireless", {
+      value: false,
+    });
+    video.canPlayType = () => "probably";
+    video.load = function () {
+      if (!this.hasAttribute("src")) return;
+      const canvas = document.createElement("canvas");
+      this.srcObject = canvas.captureStream();
+      canvas.getContext("2d")?.fillRect(0, 0, 1, 1);
+    };
+  });
+
+  await page.goto("/en/watch/fixture/1001/1");
+  const video = page.locator("video");
+  await expect(video).toHaveJSProperty("paused", false);
+  await video.focus();
+  await page.keyboard.press("Space");
+  await expect(video).toHaveJSProperty("paused", true);
+  await page.keyboard.press("Space");
+  await expect(video).toHaveJSProperty("paused", false);
+
+  await page.keyboard.down("Space");
+  await page.keyboard.down("Space");
+  await page.keyboard.up("Space");
+  await expect(video).toHaveJSProperty("paused", true);
+});
+
 // Simulate Safari's native media/remote APIs, without claiming to exercise
 // a physical AirPlay receiver. The real React player and preferences run.
 test.describe("native HLS playback lifecycle", () => {
