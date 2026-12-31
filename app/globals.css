@@ -127,6 +127,14 @@
     @apply border-border outline-ring/50;
   }
 
+  @supports (corner-shape: superellipse(1.712)) {
+    *,
+    ::before,
+    ::after {
+      corner-shape: superellipse(1.712);
+    }
+  }
+
   body {
     @apply bg-background text-foreground;
     font-kerning: normal;
@@ -140,6 +148,11 @@
   :where(pre, code, kbd, samp) {
     text-autospace: no-autospace;
   }
+}
+
+/* Keep circles and pills round, including pseudo-elements such as drawer handles. */
+@utility rounded-full {
+  corner-shape: round;
 }
 
 @utility typography-heading {

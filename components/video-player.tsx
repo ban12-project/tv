@@ -1884,12 +1884,12 @@ export default function VideoPlayer({
   }, [videoUrl, initialProgress, dictionary]);
 
   // ── Keyboard shortcuts ─────────────────────────────────────────────
-  // Mount-once: the handler reads videoRef at call time,
-  // so no deps are needed.
   React.useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
     const handleKeyDown = (e: KeyboardEvent) => {
-      const video = videoRef.current;
-      if (!video) return;
+      if (e.defaultPrevented || e.isComposing) return;
 
       // Ignore if user is typing in an input
       if (
@@ -1904,6 +1904,7 @@ export default function VideoPlayer({
         case " ":
         case "k": // Play/Pause
           e.preventDefault();
+          if (e.repeat) return;
           if (video.paused) {
             void attemptPlay();
           } else {
@@ -1953,8 +1954,17 @@ export default function VideoPlayer({
       }
     };
 
+    // Handle Space before native controls can queue a second toggle on keyup.
+    const handleVideoSpace = (e: KeyboardEvent) => {
+      if (e.key !== " ") return;
+      e.stopPropagation();
+      handleKeyDown(e);
+    };
+
+    video.addEventListener("keydown", handleVideoSpace, true);
     window.addEventListener("keydown", handleKeyDown);
     return () => {
+      video.removeEventListener("keydown", handleVideoSpace, true);
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [attemptPlay]);
