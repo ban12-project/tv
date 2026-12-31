@@ -28,6 +28,7 @@
     },
     "verify-cms": "山头",
     "recommended": "师爷推荐",
+    "ranking-unavailable": "风云榜暂时断了线，稍后再来瞧瞧。",
     "douban-top250": "风云榜 (豆瓣250)"
   },
   "auth": {

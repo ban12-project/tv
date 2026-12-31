@@ -79,6 +79,12 @@ export async function verifyVideo(video: Video, hosts: string[]) {
   });
   await response.body?.cancel();
   if (
+    response.status === 408 ||
+    response.status === 429 ||
+    response.status >= 500
+  )
+    throw new Error("Temporary thumbnail failure");
+  if (
     response.status !== 200 ||
     response.headers.get("content-length") === "0" ||
     !/^image\/(?:png|jpeg|webp|avif|gif)(?:;|$)/i.test(

@@ -1,6 +1,6 @@
 "use server";
 
-import { cacheTag } from "next/cache";
+import { cacheLife, cacheTag } from "next/cache";
 
 export interface DoubanItem {
   id: string;
@@ -26,40 +26,46 @@ export async function getDoubanTop250(
   start = 0,
   count = 12,
 ): Promise<DoubanItem[]> {
-  "use cache";
-  cacheTag("douban-top250");
+  if (
+    !Number.isInteger(start) ||
+    !Number.isInteger(count) ||
+    start < 0 ||
+    count < 1 ||
+    count > 50 ||
+    start + count > 250
+  )
+    return [];
 
+  // Catch outside the cache so a failed request can be retried on demand.
+  try {
+    return await loadRankings(start, count);
+  } catch {
+    console.warn("Douban rankings unavailable.");
+    return [];
+  }
+}
+
+async function loadRankings(start: number, count: number) {
+  "use cache";
+  cacheLife("hours");
+  cacheTag("douban-top250");
   const endpoint = process.env.SUPABASE_ENDPOINT;
   const anonKey = process.env.SUPABASE_ANON_KEY;
+  if (!endpoint || !anonKey) return [];
 
-  if (!endpoint || !anonKey) {
-    console.error("Missing Supabase configuration for Douban action");
-    return [];
-  }
-
-  try {
-    const url = new URL(`${endpoint}/functions/v1/douban/top250`);
-    url.searchParams.set("start", start.toString());
-    url.searchParams.set("count", count.toString());
-
-    const response = await fetch(url.toString(), {
-      headers: {
-        Authorization: `Bearer ${anonKey}`,
-        "Content-Type": "application/json",
-      },
-      next: {
-        revalidate: 3600, // Cache for 1 hour at the network level as well
-      },
-    });
-
-    if (!response.ok) {
-      throw new Error(`Failed to fetch Douban Top 250: ${response.statusText}`);
-    }
-
-    const data: DoubanTop250Response = await response.json();
-    return data.subject_collection_items;
-  } catch (error) {
-    console.error("Error fetching Douban Top 250:", error);
-    return [];
-  }
+  const url = new URL(`${endpoint}/functions/v1/douban/top250`);
+  url.searchParams.set("start", String(start));
+  url.searchParams.set("count", String(count));
+  const response = await fetch(url, {
+    signal: AbortSignal.timeout(3500),
+    headers: { Authorization: `Bearer ${anonKey}` },
+  });
+  if (!response.ok) throw new Error("Ranking request failed");
+  const data: DoubanTop250Response = await response.json();
+  if (
+    !Array.isArray(data.subject_collection_items) ||
+    !data.subject_collection_items.length
+  )
+    throw new Error("Empty ranking response");
+  return data.subject_collection_items;
 }

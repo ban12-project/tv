@@ -71,9 +71,13 @@ export class MultiSourceProvider implements VideoSourceAdapter {
       }
     }
 
+    // Removed sources use a legacy fallback. Bound the entire search, not
+    // each source separately: a single stale page may have dozens of feeds.
+    const deadline = AbortSignal.timeout(5000);
     for (const { id: sId, name, adapter } of adapters) {
+      if (deadline.aborted) break;
       try {
-        const video = await adapter.getDetails(id);
+        const video = await adapter.getDetails(id, sId, deadline);
         if (video) {
           return { ...video, sourceId: sId, sourceName: name };
         }

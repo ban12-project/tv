@@ -166,7 +166,10 @@ export class MacCMSAdapter implements VideoSourceAdapter {
       }
       return await res.json();
     } catch (error) {
-      console.error("MacCMS API Error:", error);
+      console.warn(
+        "MacCMS request failed",
+        error instanceof Error ? error.name : "Error",
+      );
       return {
         code: 500,
         msg: "Error",
@@ -334,6 +337,37 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     return { items, pageCount };
   }
 
+  // Use the feed's IDs filter to avoid one round trip per catalog title.
+  // A missing response is distinct from an explicit category exclusion.
+  async getCatalogDetails(ids: string[]) {
+    if (
+      !ids.length ||
+      ids.length > CATALOG_PAGE_SIZE ||
+      !ids.every((id) => /^[1-9]\d{0,19}$/.test(id))
+    )
+      throw new Error("Invalid catalog detail batch");
+    const response = await this.fetchAPI(
+      { ac: "detail", ids: ids.join(","), pagesize: String(ids.length) },
+      AbortSignal.timeout(5000),
+    );
+    if (Number(response?.code) !== 1 || !Array.isArray(response.list))
+      throw new Error("Catalog details unavailable");
+    const filter = await this.categoryFilter(response.list, response.class);
+    if (!filter) throw new Error("Catalog categories unavailable");
+    const results = new Map<string, Video | null>();
+    for (const row of response.list) {
+      const id = String(row?.vod_id);
+      if (
+        !ids.includes(id) ||
+        typeof row.vod_name !== "string" ||
+        typeof row.vod_play_url !== "string"
+      )
+        continue;
+      results.set(id, filter.allows(row) ? this.mapToVideo(row) : null);
+    }
+    return results;
+  }
+
   /**
    * Fetches details for a specific video ID.
    * @param id The video ID
@@ -343,7 +377,10 @@ export class MacCMSAdapter implements VideoSourceAdapter {
     _sourceId?: string,
     signal?: AbortSignal,
   ): Promise<Video | null> {
-    const response = await this.fetchAPI({ ac: "detail", ids: id }, signal);
+    const response = await this.fetchAPI(
+      { ac: "detail", ids: id },
+      signal ?? AbortSignal.timeout(5000),
+    );
     if (Array.isArray(response?.list) && response.list.length > 0) {
       const filter = await this.categoryFilter(response.list, response.class);
       const item = response.list.find((row) => String(row?.vod_id) === id);

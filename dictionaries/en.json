@@ -28,6 +28,7 @@
     },
     "verify-cms": "Outposts",
     "recommended": "Priority Intel",
+    "ranking-unavailable": "Ranking feed offline. Try reconnecting.",
     "douban-top250": "Global Intel (Douban 250)"
   },
   "auth": {

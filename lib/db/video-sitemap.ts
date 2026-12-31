@@ -9,14 +9,18 @@ const sameTitle = and(
   eq(episode.videoId, video.videoId),
 );
 
-// Revisit old titles as well as newly imported ones. Failed checks take their
-// turn at the back of the queue instead of starving the rest of the catalog.
-export async function dueVideos() {
+// Never let old, rejected covers hold up newly released episodes. Operator
+// retries can recheck rejected rows immediately after metadata corrections.
+export async function dueVideos(retryRejected = false) {
+  const changed = sql`exists (select 1 from public_catalog_episode as recent
+    where recent.source_id=${episode.sourceId} and recent.video_id=${episode.videoId}
+    and recent.updated_at > ${video.checkedAt})`;
   return getDb()
     .select({
       sourceId: episode.sourceId,
       videoId: episode.videoId,
       title: episode.title,
+      previousCount: video.episodeCount,
     })
     .from(episode)
     .leftJoin(video, sameTitle)
@@ -28,13 +32,22 @@ export async function dueVideos() {
         or(
           sql`${video.checkedAt} is null`,
           sql`${video.checkedAt} < now() - interval '7 days'`,
-          sql`${video.episodeCount}=0 and ${video.checkedAt}<now()-interval '1 day'`,
-          sql`exists (select 1 from public_catalog_episode as recent where recent.source_id=${episode.sourceId} and recent.video_id=${episode.videoId} and recent.updated_at > ${video.checkedAt})`,
+          and(
+            eq(video.episodeCount, 0),
+            retryRejected
+              ? undefined
+              : sql`${video.checkedAt}<now()-interval '1 day'`,
+          ),
+          changed,
         ),
       ),
     )
-    .orderBy(sql`${video.checkedAt} asc nulls first`, episode.id)
-    .limit(40);
+    .orderBy(
+      sql`case when ${video.checkedAt} is null or ${changed} then 0 else 1 end`,
+      sql`${video.checkedAt} asc nulls first`,
+      episode.id,
+    )
+    .limit(200);
 }
 
 export async function saveVerifiedVideos(rows: (typeof video.$inferInsert)[]) {

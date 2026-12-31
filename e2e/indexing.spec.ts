@@ -15,6 +15,7 @@ test("robots and sitemap respect the deployment access mode", async ({
   expect(sitemap.status()).toBe(200);
   const rules = await robots.text();
   const xml = await sitemap.text();
+  expect(rules).not.toMatch(/^Host:/im);
   if (!isPublic) {
     expect(rules).toMatch(/^Disallow: \/$/m);
     expect(rules).not.toContain("Sitemap:");
@@ -45,6 +46,58 @@ test("robots and sitemap respect the deployment access mode", async ({
   );
   expect(xml).not.toContain(".m3u8");
   expect(xml).not.toContain("api.php");
+});
+
+test("public watch aliases have a stable destination and localized canonical", async ({
+  request,
+  baseURL,
+}) => {
+  for (const path of ["/watch/fixture/1002", "/watch/fixture/1002/1"]) {
+    const alias = await request.get(`${path}?t=90&from=test`, {
+      maxRedirects: 0,
+      headers: { "Accept-Language": "zh" },
+    });
+    if (!isPublic) {
+      expect(alias.headers().location).toContain("/sign-in");
+      expect(alias.headers().link ?? "").not.toContain('rel="canonical"');
+      continue;
+    }
+    expect(alias.status()).toBe(308);
+    expect(new URL(alias.headers().location, baseURL).href).toBe(
+      `${baseURL}/en${path}?t=90&from=test`,
+    );
+    for (const lang of ["en", "zh"]) {
+      const r = await request.get(`/${lang}${path}?t=12`, {
+        maxRedirects: 0,
+        headers: { "User-Agent": "Googlebot" },
+      });
+      expect(r.status()).toBe(200);
+      expect(r.headers().link).toContain(
+        `<${baseURL}/${lang}${path}>; rel="canonical"`,
+      );
+      const html = await r.text();
+      expect(html).toContain(
+        `rel="canonical" href="${baseURL}/${lang}${path}"`,
+      );
+      expect(html).not.toContain('\\"href\\":\\"/watch/');
+    }
+  }
+});
+
+test("malformed watch paths return a real 404 before CMS fallback", async ({
+  request,
+}) => {
+  test.skip(!isPublic);
+  for (const path of [
+    "/watch/bad1b:o1000,id/1002/1",
+    "/zh/watch/bad%3Aid/1002/1",
+    "/en/watch/fixture/1002,1001",
+    "/watch/fixture/1002/01",
+  ]) {
+    const r = await request.get(path, { maxRedirects: 0 });
+    expect(r.status()).toBe(404);
+    expect(r.headers().link ?? "").not.toContain('rel="canonical"');
+  }
 });
 
 test("episode metadata is present in the initial HTML", async ({

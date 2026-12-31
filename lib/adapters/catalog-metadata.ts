@@ -9,7 +9,7 @@ function synopsis(text: unknown, title: string) {
     .replace(/[ \t\u00a0]+/g, " ")
     .trim();
   return clean === title ||
-    /^(?:暂无(?:简介|介绍|剧情)?|null|undefined)$/i.test(clean)
+    /^(?:暂无(?:简介|介绍|剧情(?:简介)?)?|null|undefined)$/i.test(clean)
     ? ""
     : clean;
 }
@@ -36,6 +36,24 @@ function matchDescription(title: string, sport: string) {
   return catalog.match.replace(/\{(\w+)\}/g, (_, key) => fields[key]);
 }
 
+// Never infer a plot from a title. Each template requires the complete
+// set of source fields it describes.
+function seriesFacts(item: MacCMSVideo, title: string) {
+  const { type_name: category, vod_year: year, vod_remarks: status } = item;
+  if (!title || !/^20\d{2}$/.test(year)) return "";
+  const fields: Record<string, string> = { title, year, category };
+  let template = "";
+  if ((category === "AI漫剧" || category === "短剧") && status === "已完结")
+    template = catalog.completedDrama;
+  if (
+    category === "国产剧" &&
+    item.vod_area === "中国大陆" &&
+    item.vod_lang === "汉语普通话"
+  )
+    template = catalog.mainlandSeries;
+  return template.replace(/\{(\w+)\}/g, (_, key) => fields[key]);
+}
+
 const dramas: Record<string, Record<string, string>> = catalog.dramas;
 
 // Keep source-language metadata identical on the title, player and sitemap.
@@ -60,10 +78,17 @@ export function catalogMetadata(item: MacCMSVideo) {
     blurb ||
     correction?.description ||
     (collection && Object.hasOwn(collection, title) ? collection[title] : "") ||
-    matchDescription(title, item.type_name);
+    matchDescription(title, item.type_name) ||
+    seriesFacts(item, title);
   return {
     description,
     blurb,
-    image: correction?.original === image ? correction.replacement : image,
+    // Some feeds append another #err fragment on every failed image refresh.
+    image:
+      correction &&
+      image.startsWith(correction.original) &&
+      /^(?:#err)*$/.test(image.slice(correction.original.length))
+        ? correction.replacement
+        : image,
   };
 }

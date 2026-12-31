@@ -1,6 +1,14 @@
 {
+  "mainlandSeries": "《{title}》是 {year} 年的中国大陆电视剧，使用汉语普通话对白。",
+  "completedDrama": "《{title}》是 {year} 年的{category}，片源标注已完结。",
   "match": "{year}年{month}月{day}日，{league}的这场{sport}比赛由{teamA}对阵{teamB}。",
   "posters": [
+    {
+      "title": "警是个大佬国语",
+      "doubanId": "38394537",
+      "original": "https://img2.doubanio.com/view/photo/s_ratio_poster/public/p2938300261.webp#err2026-12-15",
+      "replacement": "https://img.dytt-tupian.com/upload/vod/20261215-1/82c28ffb40584c9bc283819058328c51.webp"
+    },
     {
       "title": "魂环",
       "doubanId": "39033860",

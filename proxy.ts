@@ -1,10 +1,16 @@
 import { match as matchLocale } from "@formatjs/intl-localematcher";
+import { getSessionCookie } from "better-auth/cookies";
 import Negotiator from "negotiator";
 import type { NextRequest } from "next/server";
 import { NextResponse } from "next/server";
 import { i18n } from "./i18n-config";
-import { getSessionCookie } from "better-auth/cookies";
-import { hasAuth, isAuthRequired } from "./lib/features";
+import {
+  getAccessMode,
+  hasAuth,
+  isAuthRequired,
+  parseEnvCmsSources,
+} from "./lib/features";
+import { getPublicHostUrl } from "./lib/seo";
 
 const locales = i18n.locales.join("|");
 
@@ -73,16 +79,40 @@ export default async function proxy(request: NextRequest) {
     );
   }
 
-  // // `/_next/` and `/api/` are ignored by the watcher, but we need to ignore files in `public` manually.
-  // // If you have one
-  // if (
-  //   [
-  //     '/manifest.json',
-  //     '/favicon.ico',
-  //     // Your other files in `public`
-  //   ].includes(pathname)
-  // )
-  //   return
+  // A public watch URL has one stable identity per language, even when the
+  // client sends a different Accept-Language or appends playback parameters.
+  const path = locale ? pathname.slice(locale.length + 1) : pathname;
+  if (
+    (request.method === "GET" || request.method === "HEAD") &&
+    getAccessMode() === "public" &&
+    path.startsWith("/watch/")
+  ) {
+    const match = /^\/watch\/([^/]+)\/[1-9]\d{0,19}(?:\/[1-9]\d*)?$/.exec(path);
+    // A corrupt source segment must not trigger lookups across all feeds.
+    // Keep older environment-only sources with custom names addressable.
+    if (
+      !match ||
+      (!/^[\w-]+$/.test(match[1]) &&
+        !parseEnvCmsSources().some(
+          ({ id }) => encodeURIComponent(id) === match[1],
+        ))
+    )
+      return new NextResponse(null, { status: 404 });
+
+    const configured = process.env.HOST_URL || process.env.NEXT_PUBLIC_HOST_URL;
+    const url = new URL(
+      `/${locale ?? i18n.defaultLocale}${path}`,
+      configured ? getPublicHostUrl() : request.url,
+    );
+    if (!locale) {
+      url.search = request.nextUrl.search;
+      return NextResponse.redirect(url, 308);
+    }
+    const response = NextResponse.next();
+    if (configured)
+      response.headers.append("Link", `<${url.href}>; rel="canonical"`);
+    return response;
+  }
 
   // Check if there is any supported locale in the pathname
   const pathnameIsMissingLocale = i18n.locales.every(

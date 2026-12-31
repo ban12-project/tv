@@ -43,6 +43,8 @@ function json(response, data) {
   response.end(JSON.stringify(data));
 }
 
+let rankingRequests = 0;
+let stalledRanking = false;
 const server = createServer((request, response) => {
   const url = new URL(request.url ?? "/", `http://127.0.0.1:${port}`);
 
@@ -52,8 +54,33 @@ const server = createServer((request, response) => {
     return;
   }
 
+  if (url.pathname === "/ranking-requests") {
+    json(response, { count: rankingRequests });
+    return;
+  }
+
   if (url.pathname === "/functions/v1/douban/top250") {
-    json(response, { count: 0, subject_collection_items: [] });
+    rankingRequests++;
+    const start = Number(url.searchParams.get("start"));
+    if (start === 50 && !stalledRanking) {
+      stalledRanking = true;
+      // Simulate a stalled upstream. A client timeout must allow a retry.
+      const timer = setTimeout(() => response.end(), 15000);
+      response.on("close", () => clearTimeout(timer));
+      return;
+    }
+    json(response, {
+      count: 1,
+      subject_collection_items: [
+        {
+          id: String(start),
+          title: `Fixture rank ${start + 1}`,
+          cover_url: `http://127.0.0.1:${port}/poster.svg`,
+          rating: { value: 9.1 },
+          card_subtitle: "Fixture",
+        },
+      ],
+    });
     return;
   }
 

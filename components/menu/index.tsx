@@ -1,7 +1,6 @@
 "use client";
 
 import type { Messages } from "@/get-dictionary";
-import type { DoubanItem } from "@/lib/actions/douban";
 import type { SelectRecommendation } from "@/lib/db/schema";
 import { DesktopMenu } from "./desktop-menu";
 import { DoubanMenu } from "./douban-menu";
@@ -17,14 +16,12 @@ export interface MenuNode {
 
 export function Menu({
   recommendations,
-  doubanItems,
   dictionary,
   children,
   doubanEnabled,
   cmsAdminEnabled,
 }: {
   recommendations: SelectRecommendation[];
-  doubanItems: DoubanItem[];
   dictionary: Messages;
   children?: React.ReactNode;
   doubanEnabled: boolean;
@@ -63,11 +60,7 @@ export function Menu({
     <>
       <DesktopMenu nodes={customNodes}>
         {doubanEnabled ? (
-          <DoubanMenu
-            initialItems={doubanItems}
-            dictionary={dictionary}
-            variant="desktop"
-          />
+          <DoubanMenu dictionary={dictionary} variant="desktop" />
         ) : null}
         {children}
       </DesktopMenu>
@@ -76,11 +69,7 @@ export function Menu({
         openLabel={dictionary.common["open-menu"]}
       >
         {doubanEnabled ? (
-          <DoubanMenu
-            initialItems={doubanItems}
-            dictionary={dictionary}
-            variant="mobile"
-          />
+          <DoubanMenu dictionary={dictionary} variant="mobile" />
         ) : null}
         {children}
       </MobileMenu>
