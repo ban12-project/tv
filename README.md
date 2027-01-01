@@ -99,6 +99,22 @@ replaces a fallback even when it arrives later. Alternatives in the player
 follow the same order. Direct links, watch history and manual selections keep
 the selected source. Unknown IDs are ignored.
 
+## Poster and playback privacy
+
+Pages send `Referrer-Policy: same-origin` so external requests omit the page
+referrer. Browsers load covers through signed `/api/poster` URLs. The server
+fetches public HTTPS images only, checks each redirect and accepts JPEG, PNG,
+WebP, GIF or AVIF up to 4 MiB. It does not retry blocked URLs in the browser.
+Public deployments allow shared caches to store posters for seven days.
+
+Set `POSTER_PROXY_SECRET` to the same private random value on all replicas
+(generate it with `openssl rand -hex 32`). The fallback is `BETTER_AUTH_SECRET`
+or a random per-process key. With a per-process key, previously issued poster
+links stop working after a restart and cannot be shared between instances.
+
+Playback stays direct. A media host still sees the viewer's IP and can
+receive the site's `Origin` on cross-origin playback requests.
+
 ## MacCMS source discovery
 
 Run `pnpm --silent cms:discover` to print a JSON report. The CLI reads the
@@ -174,7 +190,10 @@ and at most 64 KiB of the first media segment. It checks TS or fragmented MP4
 signatures and reports median elapsed time and effective throughput in kbps
 from the server. These estimates exclude
 client buffering and decoding. Encrypted and byte-range playlists are marked
-unsupported. Configure `HOST_URL` for the site's CORS check. Only compatible
+unsupported. The CLI and server send `https://example.invalid` as the HLS
+probe origin. This tests wildcard and reflected CORS responses without sending
+the deployment domain. Site-specific allowlists can give different results
+during real playback. Only compatible
 feeds with at least one successful cross-origin playback probe can be selected.
 Eligible feeds with identical sampled IDs, titles and playback URLs (at least
 five entries) are flagged as possible mirrors in `mirrorOf`. The CLI keeps
@@ -205,7 +224,7 @@ CLI submissions while retaining the panel.
 
 - The CLI checks a digest inventory of registered endpoints before probing.
   It submits only passing HTTPS endpoint URLs to `/api/cms/import` in batches
-  of up to six. The server independently measures them with the site's origin.
+  of up to six. The server repeats the checks using the same test origin.
   A remote submission cannot supply scores, change search settings or call the model.
 - A complete, compatible sample needs at least five retained rows with playback
   data. All three distinct HLS probes must pass media and CORS checks. This

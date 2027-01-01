@@ -24,12 +24,9 @@ export function discoverySettings() {
     : [];
   for (const value of catalogs) publicUrl(value);
   const model = getTextModel();
-  const host = process.env.HOST_URL || process.env.NEXT_PUBLIC_HOST_URL;
-  const origin = host ? new URL(host).origin : undefined;
   return {
     catalogs,
     model,
-    origin,
     webSearch: process.env.CMS_DISCOVERY_WEB_SEARCH === "1",
     searxng: process.env.CMS_DISCOVERY_SEARXNG_URL?.trim(),
   };
@@ -41,19 +38,17 @@ export async function runDiscovery({
   comparisons,
   catalogs = [],
   model,
-  origin,
   webSearch,
   searxng,
   maxSources = defaultSources,
   signal = AbortSignal.timeout(discoveryTimeout),
-  read = createReader(signal, origin),
+  read = createReader(signal),
 }: {
   existing: string[];
   existingDigests?: Set<string>;
   comparisons?: Map<string, Set<string>>;
   catalogs?: string[];
   model?: LanguageModel;
-  origin?: string;
   webSearch?: boolean;
   searxng?: string;
   maxSources?: number;

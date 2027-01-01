@@ -6,6 +6,7 @@ import { buttonVariants } from "@/components/ui/button";
 import { getDictionary } from "@/get-dictionary";
 import type { Locale } from "@/i18n-config";
 import { getAccessMode } from "@/lib/features";
+import { posterPath } from "@/lib/poster";
 import {
   absoluteUrl,
   getPublicHostUrl,
@@ -24,6 +25,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const path = `/watch/${sourceId}/${id}`;
   const title = [video.title, video.year].filter(Boolean).join(" · ");
   const description = video.description || video.blurb;
+  const poster = posterPath(video.image);
   return {
     metadataBase: new URL(getPublicHostUrl()),
     title,
@@ -42,7 +44,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
       title,
       description,
       url: absoluteUrl(`/${lang}${path}`),
-      images: video.image ? [absoluteUrl(video.image)] : undefined,
+      images: poster ? [absoluteUrl(poster)] : undefined,
     },
   };
 }
@@ -63,7 +65,7 @@ export default async function TitlePage({ params }: Props) {
   const count = video.episodes.length;
   const label = (number: number) =>
     dict.watch["episode-number"].replace("{number}", String(number));
-  const image = video.image && absoluteUrl(video.image);
+  const image = posterPath(video.image);
   return (
     <main className="mx-auto w-full max-w-5xl px-5 py-8 sm:px-8 sm:py-14">
       <JsonLdScript
@@ -74,7 +76,7 @@ export default async function TitlePage({ params }: Props) {
           url,
           name: video.title,
           description,
-          image: image || undefined,
+          image: image ? absoluteUrl(image) : undefined,
           datePublished: video.releaseDate || video.year || undefined,
           genre: video.genre,
           actor: cast.map((name) => ({ "@type": "Person", name })),
@@ -88,7 +90,6 @@ export default async function TitlePage({ params }: Props) {
         <div className="relative aspect-2/3 overflow-hidden rounded-xl bg-muted shadow-lg sm:row-span-2">
           {image ? (
             <CMSImage
-              forceExternal
               src={image}
               alt={video.title}
               fill

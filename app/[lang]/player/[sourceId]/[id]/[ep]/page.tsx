@@ -5,6 +5,7 @@ import StandalonePlayer from "@/components/standalone-player";
 import { getDictionary } from "@/get-dictionary";
 import { i18n, type Locale } from "@/i18n-config";
 import { getAccessMode } from "@/lib/features";
+import { posterUrl } from "@/lib/poster";
 import { getTitle } from "@/lib/title";
 
 type Props = {
@@ -41,7 +42,7 @@ async function Player({ params }: Props) {
   return (
     <StandalonePlayer
       videoUrl={episode.url}
-      poster={video.image}
+      poster={posterUrl(video.image)}
       dictionary={await getDictionary(lang)}
     />
   );
