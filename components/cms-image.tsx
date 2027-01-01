@@ -1,11 +1,16 @@
 import Image, { type ImageProps } from "next/image";
 
-// Fail closed if a new caller accidentally passes a raw provider URL.
 export function CMSImage(props: ImageProps) {
-  if (
-    typeof props.src !== "string" ||
-    !props.src.startsWith("/api/poster?src=")
-  )
+  if (typeof props.src !== "string" || !props.src.startsWith("https://"))
     return null;
-  return <Image {...props} unoptimized />;
+
+  // A crossOrigin attribute would make the browser send the site origin.
+  return (
+    <Image
+      {...props}
+      unoptimized
+      crossOrigin={undefined}
+      referrerPolicy="no-referrer"
+    />
+  );
 }

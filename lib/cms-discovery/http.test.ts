@@ -94,13 +94,10 @@ test("registered endpoints stay bounded, validate redirect targets and stream be
   assert.equal((await reader.read()).done, true);
 });
 
-test("catalog, poster and playback requests keep the deployment identity private", async (t) => {
-  const { GET } = await import("../../app/api/poster/route");
-  const { posterPath } = await import("../poster");
+test("catalog and playback probes keep the deployment identity private", async (t) => {
   const host = "https://feed.fixture.org";
   const site = "https://tv.fixture.org";
   const sent: Record<string, string>[] = [];
-  const image = Buffer.from("89504e470d0a1a0a", "hex");
   const mock = t.mock.method(
     https,
     "get",
@@ -110,25 +107,15 @@ test("catalog, poster and playback requests keep the deployment identity private
       respond: (value: PassThrough) => void,
     ) => {
       sent.push(options.headers);
-      const redirect = url.pathname === "/redirect";
       const body = Object.assign(new PassThrough(), {
-        statusCode: redirect ? 302 : 200,
+        statusCode: 200,
         headers: {
-          location: "https://127.0.0.1/internal",
           "access-control-allow-origin":
             url.pathname === "/restricted" ? site : options.headers.Origin,
-          "content-type": "image/png",
-          "set-cookie": "external=1",
         },
       });
       respond(body);
-      body.end(
-        url.pathname === "/large"
-          ? Buffer.alloc(4 * 1024 * 1024 + 1)
-          : url.pathname === "/svg"
-            ? "<svg/>"
-            : image,
-      );
+      body.end("fixture");
       return new EventEmitter();
     },
   );
@@ -148,41 +135,5 @@ test("catalog, poster and playback requests keep the deployment identity private
   );
   assert.equal(sent[2].Range, "bytes=0-65535");
 
-  function request(path: string) {
-    return GET(
-      new Request(new URL(path, site), {
-        headers: {
-          Origin: site,
-          Referer: `${site}/watch`,
-          Cookie: "session=user",
-          Authorization: "private",
-        },
-      }),
-    );
-  }
-  const path = posterPath(`${host}/image?width=90&size=1#fragment`);
-  assert.ok(path.startsWith("/api/poster?src="));
-  assert.equal((await request(`${path}x`)).status, 403);
-  assert.equal((await request(`/api/poster?src=${host}`)).status, 403);
-  assert.equal(
-    (await request(posterPath("https://127.0.0.1/internal"))).status,
-    404,
-  );
-  assert.equal(sent.length, 3);
-  const response = await request(path);
-  assert.equal(response.status, 200);
-  assert.equal(response.headers.get("Content-Type"), "image/png");
-  assert.equal(response.headers.get("Set-Cookie"), null);
-  assert.deepEqual(Buffer.from(await response.arrayBuffer()), image);
-  assert.equal((await request(posterPath(`${host}/svg`))).status, 415);
-  assert.equal((await request(posterPath(`${host}/large`))).status, 404);
-  assert.equal((await request(posterPath(`${host}/redirect`))).status, 404);
-  assert.equal(sent.length, 7);
-  for (const headers of sent.slice(3)) {
-    assert.deepEqual(Object.keys(headers).sort(), [
-      "Accept-Encoding",
-      "User-Agent",
-    ]);
-  }
   assert.doesNotMatch(JSON.stringify(sent), /echeng|tv\.fixture|referer/i);
 });

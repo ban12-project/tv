@@ -11,7 +11,7 @@ import {
   getRecommendationsQuery,
 } from "@/lib/db/queries";
 import { hasDatabase } from "@/lib/features";
-import { posterPath } from "@/lib/poster";
+import { posterUrl } from "@/lib/poster";
 
 export type ActionState = {
   success: boolean;
@@ -153,7 +153,7 @@ export async function getRecommendations(limit = 6) {
 
   return (await getRecommendationsQuery(limit)).map((item) => ({
     ...item,
-    image: posterPath(item.image),
+    image: posterUrl(item.image),
   }));
 }
 
