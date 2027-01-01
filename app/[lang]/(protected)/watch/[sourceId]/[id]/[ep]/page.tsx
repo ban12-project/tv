@@ -76,7 +76,7 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   const path = `/watch/${sourceId}/${id}/${ep}`;
   const { title, description } = episodeMetadata(video, ep, dictionary);
   const poster = posterUrl(video.image);
-  const images = poster ? [absoluteUrl(poster)] : undefined;
+  const images = poster ? [poster] : undefined;
   const openGraphType =
     video.type === "movie" ? "video.movie" : "video.tv_show";
 
@@ -200,7 +200,7 @@ export default async function WatchPage({ params }: Props) {
         <>
           <meta property="og:video" content={playerUrl} />
           <meta property="og:video:type" content="text/html" />
-          <meta property="og:video:image" content={absoluteUrl(poster)} />
+          <meta property="og:video:image" content={poster} />
         </>
       )}
       <JsonLdScript
@@ -257,7 +257,7 @@ export default async function WatchPage({ params }: Props) {
                   numberOfEpisodes: video.episodes?.length,
                 },
               }),
-              image: poster ? absoluteUrl(poster) : undefined,
+              image: poster || undefined,
               datePublished: video.releaseDate || video.year || undefined,
               genre: video.genre,
               director: video.director,

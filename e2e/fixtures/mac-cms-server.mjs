@@ -1,13 +1,37 @@
+import { execFileSync } from "node:child_process";
+import { once } from "node:events";
 import { createServer } from "node:http";
+import { createServer as createHttpsServer } from "node:https";
 
 const port = Number.parseInt(process.env.E2E_FIXTURE_PORT ?? "4101", 10);
+
+// Use a real cross-site image endpoint so header assertions reflect what
+// arrived on the wire, including requests issued by the HTML preload scanner.
+const pem = execFileSync("openssl", [
+  "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-days", "1",
+  "-subj", "/CN=127.0.0.1", "-keyout", "-", "-out", "-",
+], { stdio: ["ignore", "pipe", "ignore"] });
+const posters = createHttpsServer({ key: pem, cert: pem }, (request, response) => {
+  response.writeHead(200, {
+    "cache-control": "no-store",
+    "content-type": "image/svg+xml",
+    "x-saw-origin": String("origin" in request.headers),
+    "x-saw-referer": String("referer" in request.headers),
+  });
+  response.end(
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 360"><rect width="240" height="360" fill="#111"/><text x="120" y="180" fill="#fff" font-size="28" text-anchor="middle">E2E</text></svg>',
+  );
+});
+posters.listen(0, "127.0.0.1");
+await once(posters, "listening");
+const posterUrl = `https://127.0.0.1:${posters.address().port}/poster.svg`;
 
 const videos = [
   {
     vod_id: 1001,
     vod_name: "Bullet Train",
     type_name: "电影",
-    vod_pic: `http://127.0.0.1:${port}/poster.svg`,
+    vod_pic: posterUrl,
     vod_remarks: "Fixture",
     vod_year: "2022",
     vod_area: "US",
@@ -22,7 +46,7 @@ const videos = [
     vod_id: 1002,
     vod_name: "ECheng Dispatch",
     type_name: "电视剧",
-    vod_pic: `http://127.0.0.1:${port}/poster.svg`,
+    vod_pic: posterUrl,
     vod_remarks: "2 episodes",
     vod_year: "2026",
     vod_area: "CN",
@@ -75,23 +99,12 @@ const server = createServer((request, response) => {
         {
           id: String(start),
           title: `Fixture rank ${start + 1}`,
-          cover_url: `http://127.0.0.1:${port}/poster.svg`,
+          cover_url: posterUrl,
           rating: { value: 9.1 },
           card_subtitle: "Fixture",
         },
       ],
     });
-    return;
-  }
-
-  if (url.pathname === "/poster.svg") {
-    response.writeHead(200, {
-      "access-control-allow-origin": "*",
-      "content-type": "image/svg+xml",
-    });
-    response.end(
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 240 360"><rect width="240" height="360" fill="#111"/><text x="120" y="180" fill="#fff" font-size="28" text-anchor="middle">E2E</text></svg>',
-    );
     return;
   }
 

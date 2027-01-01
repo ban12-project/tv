@@ -109,7 +109,6 @@ function createFallback() {
 const probeOrigin = "https://example.invalid";
 
 const limits = {
-  poster: 4 * 1024 * 1024,
   dns: 32 * 1024,
   github: 1024 * 1024,
   catalog: 1024 * 1024,

@@ -102,15 +102,10 @@ the selected source. Unknown IDs are ignored.
 ## Poster and playback privacy
 
 Pages send `Referrer-Policy: same-origin` so external requests omit the page
-referrer. Browsers load covers through signed `/api/poster` URLs. The server
-fetches public HTTPS images only, checks each redirect and accepts JPEG, PNG,
-WebP, GIF or AVIF up to 4 MiB. It does not retry blocked URLs in the browser.
-Public deployments allow shared caches to store posters for seven days.
-
-Set `POSTER_PROXY_SECRET` to the same private random value on all replicas
-(generate it with `openssl rand -hex 32`). The fallback is `BETTER_AUTH_SECRET`
-or a random per-process key. With a per-process key, previously issued poster
-links stop working after a restart and cannot be shared between instances.
+referrer. Browsers fetch HTTPS posters directly from the image host. Cover
+images use `no-referrer` and omit `crossorigin` so the browser sends neither
+the page URL nor its origin. Video posters use the document's referrer policy.
+Image hosts see viewer IP addresses and may block requests without a referrer.
 
 Playback stays direct. A media host still sees the viewer's IP and can
 receive the site's `Origin` on cross-origin playback requests.
@@ -355,6 +350,10 @@ Existing cache lifetimes, invalidation tags and next-episode prefetching remain
 unchanged; no additional speculative prefetching is enabled.
 
 ### Production navigation tests
+
+The local CMS fixture uses the `openssl` CLI to generate a temporary TLS
+certificate for a separate image server. The poster tests check which headers
+reach that server from search, title, watch and standalone player pages.
 
 `pnpm test:e2e:public` and `pnpm test:e2e:private` build and serve `.next-e2e`
 instead of using the development server. Run them sequentially: they share

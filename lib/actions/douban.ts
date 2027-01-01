@@ -1,7 +1,7 @@
 "use server";
 
 import { cacheLife, cacheTag } from "next/cache";
-import { posterPath } from "@/lib/poster";
+import { posterUrl } from "@/lib/poster";
 
 export interface DoubanItem {
   id: string;
@@ -41,7 +41,7 @@ export async function getDoubanTop250(
   try {
     return (await loadRankings(start, count)).map((item) => ({
       ...item,
-      cover_url: posterPath(item.cover_url),
+      cover_url: posterUrl(item.cover_url),
     }));
   } catch {
     console.warn("Douban rankings unavailable.");
