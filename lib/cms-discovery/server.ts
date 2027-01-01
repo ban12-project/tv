@@ -5,15 +5,17 @@ import { importMeasuredSources } from "./auto-import";
 import { createReader, publicUrl } from "./http";
 
 // Both entry points measure on this server. A CLI submission cannot change
-// the origin, perform a web search or spend the server's model budget.
+// the probe headers, perform a web search or spend the server's model budget.
 export async function discoverAndImport(urls?: string[]) {
   const existing = await readSourceUrls();
   const settings = discoverySettings();
-  if (!settings.origin) throw new Error("Missing CMS site origin");
-  const origin = publicUrl(settings.origin).origin;
+  // Keep the existing deployment check local to the import operation.
+  const host = process.env.HOST_URL || process.env.NEXT_PUBLIC_HOST_URL;
+  if (!host) throw new Error("Missing CMS site origin");
+  publicUrl(new URL(host).origin);
   const comparisons = new Map<string, Set<string>>();
   const report = await runDiscovery({
-    ...(urls ? { catalogs: urls, origin } : settings),
+    ...(urls ? { catalogs: urls } : settings),
     existing,
     comparisons,
   });
@@ -21,7 +23,7 @@ export async function discoverAndImport(urls?: string[]) {
     report,
     existing,
     comparisons,
-    read: createReader(AbortSignal.timeout(35_000), origin),
+    read: createReader(AbortSignal.timeout(35_000)),
     insert: insertDiscoveredSources,
   });
   return { report, imports };

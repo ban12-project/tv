@@ -13,7 +13,6 @@ import {
   maxCatalogEntries,
   recheckEndpoints,
 } from "../lib/cms-discovery/catalog";
-import { publicUrl } from "../lib/cms-discovery/http";
 import { createImportClient } from "../lib/cms-discovery/import-client";
 import {
   discoverySummary,
@@ -46,10 +45,6 @@ try {
   // Retests are always read-only, even with automatic imports enabled.
   const configured = process.env.CMS_DISCOVERY_AUTO_IMPORT === "1";
   const automatic = configured && !previous && !values["dry-run"];
-  const origin =
-    configured && process.env.CMS_IMPORT_ORIGIN
-      ? publicUrl(process.env.CMS_IMPORT_ORIGIN).origin
-      : settings.origin;
   let client: ReturnType<typeof createImportClient> | undefined;
   let existingDigests: Set<string> | undefined;
   let importFailed = false;
@@ -67,7 +62,6 @@ try {
   const report = await runDiscovery({
     ...settings,
     existingDigests,
-    origin,
     catalogs: previous ?? settings.catalogs,
     model: values["no-ai"] || previous ? undefined : settings.model,
     maxSources,

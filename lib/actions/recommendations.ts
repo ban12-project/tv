@@ -11,6 +11,7 @@ import {
   getRecommendationsQuery,
 } from "@/lib/db/queries";
 import { hasDatabase } from "@/lib/features";
+import { posterPath } from "@/lib/poster";
 
 export type ActionState = {
   success: boolean;
@@ -150,7 +151,10 @@ export async function getRecommendations(limit = 6) {
 
   if (!hasDatabase()) return [];
 
-  return await getRecommendationsQuery(limit);
+  return (await getRecommendationsQuery(limit)).map((item) => ({
+    ...item,
+    image: posterPath(item.image),
+  }));
 }
 
 export async function getRecommendedVideoTitle(

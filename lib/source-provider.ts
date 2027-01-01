@@ -1,4 +1,5 @@
 import { getApiSources } from "@/lib/actions/cms";
+import { posterPath } from "@/lib/poster";
 import { MacCMSAdapter } from "./adapters/mac-cms-adapter";
 import type { SearchResult, Video, VideoSourceAdapter } from "./adapters/types";
 import { getVideoUniqueKey } from "./adapters/util";
@@ -177,6 +178,8 @@ export class MultiSourceProvider implements VideoSourceAdapter {
               ...result,
               videos: result.videos.map((v) => ({
                 ...v,
+                image: posterPath(v.image || v.backgroundImage || ""),
+                backgroundImage: undefined,
                 sourceId: id,
                 sourceName: name,
               })),

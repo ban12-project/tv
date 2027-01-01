@@ -105,7 +105,11 @@ function createFallback() {
   };
 }
 
+// Exercise CORS (including servers that echo Origin) without identifying the site.
+const probeOrigin = "https://example.invalid";
+
 const limits = {
+  poster: 4 * 1024 * 1024,
   dns: 32 * 1024,
   github: 1024 * 1024,
   catalog: 1024 * 1024,
@@ -130,7 +134,6 @@ function request(
   url: URL,
   kind: Resource | "dns",
   signal: AbortSignal,
-  origin?: string,
   fallback?: ReturnType<typeof createFallback>,
 ) {
   const limit = limits[kind];
@@ -160,12 +163,13 @@ function request(
         agent: false,
         signal,
         headers: {
-          "User-Agent": "EChengTV-Catalog/1.0",
+          "User-Agent": "CatalogClient/1.0",
           "Accept-Encoding": "identity",
           ...(githubToken && { Authorization: `Bearer ${githubToken}` }),
           ...(kind === "media" && { Range: `bytes=0-${limit - 1}` }),
-          ...(origin &&
-            (kind === "media" || kind === "playlist") && { Origin: origin }),
+          ...((kind === "media" || kind === "playlist") && {
+            Origin: probeOrigin,
+          }),
         },
         // Fixed GitHub and resolver origins never follow redirects.
         lookup: trusted
@@ -191,10 +195,7 @@ function request(
       (res) => {
         const status = res.statusCode ?? 0;
         const allow = res.headers["access-control-allow-origin"];
-        const cors =
-          allow === "*" ||
-          (!!origin && allow === origin) ||
-          origin === url.origin;
+        const cors = allow === "*" || allow === probeOrigin;
 
         if (
           !trusted &&
@@ -240,14 +241,13 @@ async function openResource(
   value: string,
   kind: keyof typeof limits,
   signal: AbortSignal,
-  origin?: string,
   fallback?: ReturnType<typeof createFallback>,
 ) {
   let url = publicUrl(value);
   let cors = true;
   for (let hop = 0; hop <= 2; hop++) {
     signal.throwIfAborted();
-    const result = await request(url, kind, signal, origin, fallback);
+    const result = await request(url, kind, signal, fallback);
     cors &&= result.cors;
     if ("stream" in result)
       return { chunks: bounded(result.stream, kind), cors, url: url.href };
@@ -265,14 +265,13 @@ function configuredFallback() {
   return process.env.CMS_DISCOVERY_DOH === "1" ? createFallback() : undefined;
 }
 
-export function createReader(runSignal: AbortSignal, origin?: string): Read {
+export function createReader(runSignal: AbortSignal): Read {
   const fallback = configuredFallback();
   return (value, kind) =>
     readResource(
       value,
       kind,
       AbortSignal.any([runSignal, AbortSignal.timeout(4500)]),
-      origin,
       fallback,
     );
 }
@@ -282,7 +281,6 @@ export async function fetchPublicCms(url: string, signal?: AbortSignal) {
     url,
     "api",
     signal ?? AbortSignal.timeout(5000),
-    undefined,
     configuredFallback(),
   );
   return new Response(

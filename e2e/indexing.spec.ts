@@ -25,6 +25,7 @@ test("robots and sitemap respect the deployment access mode", async ({
 
   expect(rules).not.toMatch(/^Disallow: \/$/m);
   expect(rules).toContain("Disallow: /api/");
+  expect(rules).toContain("Allow: /api/poster?");
   expect(rules).toContain(`Sitemap: ${baseURL}/sitemap.xml`);
   const locations = [...xml.matchAll(/<loc>([^<]+)<\/loc>/g)].map(
     (match) => match[1],
@@ -117,7 +118,8 @@ test("episode metadata is present in the initial HTML", async ({
       const poster = html.match(
         /<meta property="og:image" content="([^"]+)"/,
       )?.[1];
-      expect(poster).toBeTruthy();
+      expect(response.headers()["referrer-policy"]).toBe("same-origin");
+      expect(poster).toContain(`${baseURL}/api/poster?src=`);
       expect(html.match(/<video\b/g)).toHaveLength(1);
       expect(html.match(/<video\b[^>]* poster="([^"]+)"/)?.[1]).toBe(poster);
       expect(html).toContain(
@@ -296,11 +298,18 @@ test("title navigation fits mobile and desktop and the separate player selects t
   }
   const watch = "/en/watch/fixture/1002/2";
   const embed = "/en/player/fixture/1002/2";
+  const media = page.waitForRequest(/\/media\/dispatch-2\.m3u8/);
   await page.goto(watch);
+  const request = await media;
+  expect(new URL(request.url()).hostname).toBe("127.0.0.1");
+  expect(await request.headerValue("referer")).toBeFalsy();
   const poster = await page
     .locator('meta[property="og:video:image"]')
     .getAttribute("content");
-  expect(poster).toBeTruthy();
+  expect(poster).toContain("/api/poster?src=");
+  // A signed link reaches URL validation, which must block the loopback fixture.
+  expect((await page.request.get(poster!)).status()).toBe(404);
+  expect((await page.request.get(`${poster}x`)).status()).toBe(403);
   await expect(page.locator("video")).toHaveAttribute("poster", poster!);
   await expect(page.locator('meta[property="og:video"]')).toHaveAttribute(
     "content",

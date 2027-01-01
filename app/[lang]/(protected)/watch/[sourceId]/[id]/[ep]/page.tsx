@@ -23,6 +23,7 @@ import {
   mergeContentProfiles,
 } from "@/lib/content-profile";
 import { getAccessMode, hasCmsAdmin } from "@/lib/features";
+import { posterUrl } from "@/lib/poster";
 import {
   absoluteUrl,
   getPublicHostUrl,
@@ -74,7 +75,8 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
 
   const path = `/watch/${sourceId}/${id}/${ep}`;
   const { title, description } = episodeMetadata(video, ep, dictionary);
-  const images = video.image ? [absoluteUrl(video.image)] : undefined;
+  const poster = posterUrl(video.image);
+  const images = poster ? [absoluteUrl(poster)] : undefined;
   const openGraphType =
     video.type === "movie" ? "video.movie" : "video.tv_show";
 
@@ -183,11 +185,12 @@ export default async function WatchPage({ params }: Props) {
   const titlePath = `/watch/${sourceId}/${id}`;
   const titleUrl = absoluteUrl(`/${lang}${titlePath}`);
   const seriesId = `${titleUrl}#series`;
+  const poster = posterUrl(video.image);
   const playerUrl =
     getAccessMode() === "public" &&
     video.sourceId === decodedSourceId &&
     video.id === id &&
-    video.image
+    poster
       ? absoluteUrl(`/${lang}/player/${sourceId}/${id}/${ep}`)
       : null;
 
@@ -197,7 +200,7 @@ export default async function WatchPage({ params }: Props) {
         <>
           <meta property="og:video" content={playerUrl} />
           <meta property="og:video:type" content="text/html" />
-          <meta property="og:video:image" content={absoluteUrl(video.image)} />
+          <meta property="og:video:image" content={absoluteUrl(poster)} />
         </>
       )}
       <JsonLdScript
@@ -254,7 +257,7 @@ export default async function WatchPage({ params }: Props) {
                   numberOfEpisodes: video.episodes?.length,
                 },
               }),
-              image: video.image ? absoluteUrl(video.image) : undefined,
+              image: poster ? absoluteUrl(poster) : undefined,
               datePublished: video.releaseDate || video.year || undefined,
               genre: video.genre,
               director: video.director,
@@ -264,7 +267,7 @@ export default async function WatchPage({ params }: Props) {
         }}
       />
       <WatchClient
-        video={video}
+        video={{ ...video, image: poster }}
         sources={sourceGroups}
         dictionary={dictionary}
         initialEpisodeIndex={Number(ep) - 1}
